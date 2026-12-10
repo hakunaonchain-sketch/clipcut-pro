@@ -106,14 +106,23 @@ def fetch(url, outdir):
                 errors.append(str(e) or type(e).__name__)
                 dest.unlink(missing_ok=True)
         _fail(" | ".join(errors) or "no file id in the link")
-    p = subprocess.run(
-        [sys.executable, "-m", "yt_dlp", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
-         "--no-playlist", "--max-filesize", "3G", "-o", str(outdir / "source.%(ext)s"), url],
-        capture_output=True, text=True,
-    )
-    if p.returncode != 0:
+    yt = bool(re.search(r"youtube\.com|youtu\.be", url))
+    # YouTube bot-checks datacenter IPs on the default web client; other player clients often still work.
+    clients = [None, "android_vr", "tv_simply,mweb", "ios"] if yt else [None]
+    tail = ""
+    for pc in clients:
+        for f in outdir.glob("source.*"):
+            f.unlink(missing_ok=True)
+        cmd = [sys.executable, "-m", "yt_dlp", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
+               "--no-playlist", "--max-filesize", "3G", "-o", str(outdir / "source.%(ext)s")]
+        if pc:
+            cmd += ["--extractor-args", f"youtube:player_client={pc}"]
+        p = subprocess.run(cmd + [url], capture_output=True, text=True)
+        if p.returncode == 0 and any(outdir.glob("source.*")):
+            break
         tail = (p.stderr or p.stdout or "")[-400:]
-        hint = " YouTube often blocks GitHub's servers (bot check). Try a Google Drive link or upload a file under 20 MB." if ("youtube" in url or "youtu.be" in url) else ""
+    else:
+        hint = " YouTube often blocks GitHub's servers (bot check). Try a Google Drive link or upload a file under 20 MB." if yt else ""
         raise RuntimeError(f"Download failed: {tail.strip()}{hint}")
     found = sorted(outdir.glob("source.*"))
     if not found:
