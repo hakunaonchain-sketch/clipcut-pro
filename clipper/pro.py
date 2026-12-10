@@ -9,6 +9,9 @@ from .pipeline import hms, parse_options as _base_opts
 
 WAT = timezone(timedelta(hours=1))
 
+AD_LINE = re.compile(r"\b(right back|after (this|the) (message|break)|sponsor|brought to you|promo code|this episode is|support (for|comes)|subscribe|link in (the )?(bio|description))\b", re.I)
+
+
 def parse_options(text):
     o = _base_opts(text); o["n"] = 3 if not re.search(r"\b(?:clips?|n)\s*[=:]", text, re.I) else o["n"]
     o["hook"] = not re.search(r"\bhook\s*[=:]\s*(off|no|false|0)\b", text, re.I)
@@ -20,6 +23,14 @@ def _log(*a): print(*a, file=sys.stderr, flush=True)
 
 def plan_candidate(c, words, source, opts):
     """Edit list + QC for one candidate (no rendering). Never raises."""
+    c = dict(c)
+    i0 = c["i0"]
+    if 0 < i0 < len(words) and not re.search(r"[.?!]$", words[i0 - 1]["word"].strip()):   # starts mid-sentence: back up to the sentence start (max 8 s)
+        j = i0
+        while j > 0 and words[i0]["start"] - words[j - 1]["start"] <= 8 and not re.search(r"[.?!]$", words[j - 1]["word"].strip()):
+            j -= 1
+        if j < i0 and (j == 0 or re.search(r"[.?!]$", words[j - 1]["word"].strip())) and c["t1"] - words[j]["start"] <= 59:
+            c["i0"], c["t0"] = j, words[j]["start"]
     prev_end = words[c["i0"] - 1]["end"] if c["i0"] > 0 else 0.0
     t0 = max(0.0, min(c["t0"], max(prev_end + 0.03, c["t0"] - 0.12)))
     nxt = words[c["i1"] + 1]["start"] if c["i1"] + 1 < len(words) else c["t1"] + 0.3
@@ -76,6 +87,7 @@ def run(source, opts, outdir, emit, store=None, source_title=""):
             p["words"] = E.remap(words, p["t0"], [(0.0, p["t1"] - p["t0"])]); p["edl"]["teaser"] = False
         cdur = R.probe(tmp)[2]
         opts_h = c.get("options") or [{"text": c.get("headline", ""), "score": c.get("title_score", 0), "type": "plain_claim"}]
+        opts_h = [o for o in opts_h if not AD_LINE.search(o.get("text", ""))] or opts_h   # never an ad-break/sponsor line as the hook
         opts_h = sorted(opts_h, key=lambda o: bool(H.ANAPHORA.search(o.get("text", "")) or H.WEAK_PRONOUN.search(o.get("text", ""))))   # a stranger must understand the headline: no leading he/they/it
         headline = opts_h[0]["text"] if opts_h and opts_h[0].get("text") else c.get("headline", "")
         hook_on = opts.get("hook", True) and not raw and bool(headline)

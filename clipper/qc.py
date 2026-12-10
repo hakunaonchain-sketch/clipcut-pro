@@ -10,7 +10,7 @@ STAKE = re.compile(r"\b(tax|taxes|debt|loan|mortgage|house|housing|rent|rich|wea
 JARGON = re.compile(r"\b(against the box|cost basis|delta|theta|gamma|contango|backwardation|ebitda|convexity|carry trade|basis points|duration risk|tranche|repo|vega|alpha|beta|yield curve control|mark to market|free cash flow yield|p/e multiple|rebalancing band)\b", re.I)
 QUESTION_ANSWER = re.compile(r"^(yeah|yes|well|so|i think|look|i mean|great question|good question|no,|absolutely)\b", re.I)
 TAGS = [(r"\b(bitcoin|btc|crypto|ethereum|solana|token)\b", "#crypto"), (r"\b(stock|stocks|shares|nasdaq|s&p|market)\b", "#stockmarket"),
-        (r"\b(tax|taxes|irs)\b", "#taxes"), (r"\b(house|housing|mortgage|rent|real estate)\b", "#realestate"),
+        (r"\b(tax|taxes|irs)\b", "#taxes"), (r"\b(housing|mortgage|mortgages|rents|home prices|real estate)\b", "#realestate"),
         (r"\b(debt|loan|budget|savings|salary|paycheck|retire|retirement)\b", "#personalfinance"), (r"\b(startup|founder|company|business|revenue|profit)\w*", "#business"),
         (r"\b(invest|investor|investing|portfolio|fund)\w*", "#investing"), (r"\b(ai|nvidia|openai)\b", "#ai")]
 

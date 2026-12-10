@@ -253,8 +253,9 @@ def cap_slot_band(face, sh, band):
     cy, fh = face; k = (1920 - band) / sh
     chin, top = band + (cy + 0.58 * fh) * k, band + (cy - 0.62 * fh) * k
     y = chin + 40 + C / 2
-    if y > hi: y = hi
-    return int(max(lo, min(hi, y)))
+    if y > hi:   # close-up: no room under the chin, so go above the head, or at worst over the forehead, never over the mouth
+        y = max(lo, top - 30 - C / 2)
+    return int(math.ceil(max(lo, min(hi, y))))
 
 SCALE_FLAGS = "bicubic"
 X264 = ["-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p"]
