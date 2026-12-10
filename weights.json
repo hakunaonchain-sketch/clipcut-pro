@@ -1,0 +1,23 @@
+{
+  "version": "v1",
+  "source": "QC rubric from the TikTok recovery research (11 Dec 2026) plus his TikTok Studio data (14 videos): viewers drop at 0:01-0:02 on almost every video; the best posts opened on a famous name/event or a concrete money stake (2008 crash 24.9 s avg / 26% full, Big Short 20.7 s / 26%), vague question openers did worst (5.7-6.3 s avg, ~4% full). So opening is 25 (rubric 20) and its score requires a named person/event or a money stake in the first line; keep-watching 10->8 and context-free 15->12 pay for it.",
+  "criteria": {
+    "topic": 15,
+    "opening": 25,
+    "keep_watching": 8,
+    "dead_space": 10,
+    "context_free": 12,
+    "payoff": 15,
+    "share_save": 10,
+    "length": 5
+  },
+  "publish_at": 80,
+  "rework_at": 70,
+  "length_target_s": [
+    20,
+    40
+  ],
+  "length_cap_s": 58,
+  "min_samples": 10,
+  "notes": "80+ publish, 70-79 fix and rescore (sent with written fixes), under 70 rejected and never sent. Auto-reject: opening is a host question, filler or needs earlier context."
+}

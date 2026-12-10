@@ -1,0 +1,77 @@
+name: clipcut-pro
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # public repo: Actions minutes are free, so a 5-minute poll is fine (GitHub may delay scheduled runs)
+  workflow_dispatch:
+    inputs:
+      test_url:
+        description: "Self-test: run the full pipeline on this link (no Telegram), upload the outputs as an artifact"
+        required: false
+        default: ""
+      test_opts:
+        description: "Self-test options (e.g. clips=2 speaker=Scott Galloway)"
+        required: false
+        default: ""
+concurrency:
+  group: clipcut-pro
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      ALLOWED_USER_ID: ${{ secrets.ALLOWED_USER_ID }}
+      CLAIM_CODE: ${{ secrets.CLAIM_CODE }}
+      STORE_KEY: ${{ secrets.STORE_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      STORE_DIR: ${{ github.workspace }}/store
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load encrypted store (data branch)
+        run: |
+          git fetch origin data:data 2>/dev/null && git worktree add store data || { mkdir -p store; echo "no data branch yet"; }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - name: Check Telegram
+        id: peek
+        if: github.event.inputs.test_url == ''
+        run: pip install -q requests cryptography && python -m clipper.bot peek
+      - name: Install tools
+        if: steps.peek.outputs.has_jobs == 'true' || github.event.inputs.test_url != ''
+        run: |
+          pip install -q -r requirements.txt &
+          PIP=$!
+          mkdir -p "$HOME/ffbin"
+          if curl -fsSL --retry 3 -o /tmp/ff.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz \
+             && tar -xJf /tmp/ff.tar.xz -C /tmp --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' \
+             && mv /tmp/ffmpeg-*/bin/ffmpeg /tmp/ffmpeg-*/bin/ffprobe "$HOME/ffbin/" \
+             && "$HOME/ffbin/ffmpeg" -hide_banner -filters | grep -q " subtitles " && "$HOME/ffbin/ffmpeg" -hide_banner -encoders | grep -q libx264; then
+            echo "$HOME/ffbin" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          fi
+          wait $PIP
+      - name: Make clips
+        if: steps.peek.outputs.has_jobs == 'true'
+        run: python -m clipper.bot process
+      - name: Self-test (no Telegram)
+        if: github.event.inputs.test_url != ''
+        run: python -m clipper.selftest "${{ github.event.inputs.test_url }}" ${{ github.event.inputs.test_opts }}
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.inputs.test_url != ''
+        with: { name: selftest-out, path: "selftest-out/*.*", retention-days: 7 }
+      - name: Save encrypted store
+        if: always() && github.event.inputs.test_url == ''
+        run: |
+          cd store
+          [ -f store.json.enc ] || exit 0
+          if [ ! -d .git ] && [ ! -f .git ]; then git init -q -b data && git remote add origin "$(git -C .. remote get-url origin)"; git -C .. config --get http.https://github.com/.extraheader >/dev/null && git config http.https://github.com/.extraheader "$(git -C .. config --get http.https://github.com/.extraheader)"; fi
+          git add -A && (git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "store update" || exit 0)
+          git push -q origin HEAD:data
+      - name: Tell Telegram if it crashed
+        if: failure() && steps.peek.outputs.has_jobs == 'true'
+        run: python -m clipper.bot fail
