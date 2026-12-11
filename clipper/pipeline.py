@@ -16,7 +16,7 @@ def parse_options(text):
     o = {"ratio": "16:9", "n": 4, "speaker": "Speaker", "from": None, "to": None, "len": None, "trim": True, "raw": False, "badge": False}
     if re.search(r"\b9\s*:\s*16\b", text): o["ratio"] = "9:16"
     if m := re.search(r"\b(?:clips?|n)\s*[=:]\s*(\d)", text, re.I): o["n"] = max(1, min(5, int(m.group(1))))
-    if m := re.search(r"speaker\s*[=:]\s*(.+?)(?=\s+(?:clips?|n|from|to|speaker|len|length|trim|badge)\s*[=:]|\s+(?:raw|nocap|nocaps|no-cap)\b|\s+badge\b|\s+9\s*:\s*16|\s+16\s*:\s*9|$)", text, re.I | re.S): o["speaker"] = m.group(1).strip().strip("\"'") or "Speaker"
+    if m := re.search(r"speaker\s*[=:]\s*(.+?)(?=\s+(?:clips?|n|from|to|speaker|len|length|trim|badge)\s*[=:]|\s+(?:raw|nocap|nocaps|no-cap|story|strict)\b|\s+badge\b|\s+9\s*:\s*16|\s+16\s*:\s*9|$)", text, re.I | re.S): o["speaker"] = m.group(1).strip().strip("\"'") or "Speaker"
     if m := re.search(r"\b(?:len|length)\s*[=:]\s*(short|medium|long)\b", text, re.I): o["len"] = m.group(1).lower()
     if re.search(r"\btrim\s*[=:]\s*(off|no|false|0)\b", text, re.I): o["trim"] = False
     if re.search(r"\b(?:raw|nocaps?|no-caps?)\b", text, re.I): o["raw"] = True          # no captions, no on-screen text; tighter cuts; transcript sent as text

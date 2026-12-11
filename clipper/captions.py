@@ -26,3 +26,15 @@ def hashtags(text, speaker=""):
 def post_text(hook, speaker, clip_text, title=None):
     """Post format for TikTok/Shorts/Reels: best hook line, a one-line news-style summary (naming the speaker), then hashtags."""
     return f"{_lead(title, hook)}\n\n{hashtags(clip_text, speaker)}"
+
+CLICHE = re.compile(r"\b(secret|secrets|shocking|insane|game[- ]?changer|mind[- ]?blowing|unlock|you won't believe|here's why|nobody tells you|the truth about|thread|retweet|follow for|watch till|wait for it)\b|[!?]|#|🧵", re.I)
+
+def x_story_caption(hook, speaker, quotes):
+    """X storytelling caption for the raw 16:9 file: a 1-2 sentence human story hook naming the speaker and the stakes, then 2-4 exact quotes with speaker labels
+    (the quotes are transcript lines copied verbatim). A hook with a cliche, a question or a hashtag is replaced by a plain line so nothing generic or bait-like goes out."""
+    sp = (speaker or "").strip() or "Speaker"
+    h = (hook or "").strip()
+    if not h or CLICHE.search(h) or len(h) > 320: h = f"{sp}, in their own words:"
+    qs = [q.strip() for q in quotes if q and q.strip()][:4]
+    body = "\n\n".join(f'{sp}: "{q}"' for q in qs)
+    return f"{h}\n\n{body}" if body else h

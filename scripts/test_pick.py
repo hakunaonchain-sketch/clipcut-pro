@@ -62,7 +62,7 @@ from clipper import trim
 for mode, (lo, hi) in pick.LENGTHS.items():
     rr, _ = pick.pick(lines, 3, "Speaker", words, length=mode)
     for r in rr:
-        assert lo - 0.5 <= trim.effective_duration(words, r["t0"], r["t1"]) <= hi + 0.5 and r["t1"] - r["t0"] < 58, (mode, r["t0"], r["t1"])
+        assert lo - 0.5 <= trim.effective_duration(words, r["t0"], r["t1"]) <= hi + 0.5 and r["t1"] - r["t0"] < pick.cap_for(mode), (mode, r["t0"], r["t1"])
 # pause trimming: cuts only inside long word gaps, keep padding, never touch words, remap stays consistent
 W = [{"word": "a", "start": 0.0, "end": 0.5}, {"word": "b", "start": 1.5, "end": 2.0}, {"word": "c", "start": 2.1, "end": 3.0}, {"word": "d", "start": 3.1, "end": 4.0}, {"word": "e", "start": 4.1, "end": 5.0}, {"word": "f", "start": 5.1, "end": 6.0}]
 cuts = trim.plan_cuts(W, 0, 6.2)

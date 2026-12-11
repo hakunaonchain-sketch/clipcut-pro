@@ -5,8 +5,11 @@ import requests
 from . import hooks as H, trim as TR
 
 MAX_S, MIN_S = 58.0, 12.0
+STORY_MAX_S = 154.0   # `story` option: long raw 16:9 story clips for X (60-150 s of speech), not limited to the 58 s short-form cap
 # len=short|medium|long: final clip length in seconds AFTER pause removal (default: unchanged, 12-58 s). Source length is always capped at 58 s.
-LENGTHS = {"short": (15.0, 30.0), "medium": (30.0, 45.0), "long": (45.0, 58.0)}
+LENGTHS = {"short": (15.0, 30.0), "medium": (30.0, 45.0), "long": (45.0, 58.0), "story": (60.0, 150.0)}
+
+def cap_for(length): return STORY_MAX_S if length == "story" else MAX_S
 GEMINI_MODELS = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash-lite").split(",")
 HOOK_MODELS = os.environ.get("GEMINI_HOOK_MODEL", "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",")   # small call, so a stronger writer is affordable
 GROQ_MODELS = os.environ.get("GROQ_LLM_MODEL", "openai/gpt-oss-120b,openai/gpt-oss-20b").split(",")
@@ -16,13 +19,15 @@ def mmss(t): t = int(t); return f"{t//3600}:{t%3600//60:02d}:{t%60:02d}" if t >=
 
 PROMPT = """You are a short-form editor picking clips from a podcast/stream transcript for FINANCE viewers (stocks, crypto, business, money).
 Each line is "[id] m:ss text". Return up to {n} candidate moments, best first. Rules:
+- STORY FIRST, ALWAYS FINANCE. Prefer what stops the scroll on X and TikTok, as long as it carries a real money, market or business stake: market crashes and what it cost, wealth-building and wealth-loss stories (went broke, lost it all, built it from nothing, the deal that changed everything), candid founder, investor and billionaire confessions, and crypto, business or investing turning points, told in the speaker's own words. Emotional or vulnerable admissions count only when tied to money, career or a company. Skip celebrity gossip and personal drama with no financial stake. Pick a COMPLETE ARC: a cold open with real stakes or emotion, then tension or the story itself, then a payoff or a thought-provoking ending. A rawly honest moment beats a tidy lesson.
+- NEVER pick generic advice ("you should diversify"), listicle tips, vague question openers ("Could this affect other sectors?", "What do you think about..."), or a setup that only pays off outside the moment.
 - HOOK FIRST. "start_line" MUST be a line that opens with a strong, self-contained hook sentence a stranger understands with zero context: a specific number or money amount, a contrarian or surprising claim, a cold-open story ("I lost...", "In 1972..."), a direct challenge to "you", or a famous name or company. Skip any lead-in or setup lines before it.
 - NEVER start on filler ("so", "yeah", "um", "and", "but", "because") or mid-thought, never on a line that needs the previous line to make sense. Never end mid-thought.
 - A moment ends on its PAYOFF: the line that lands the point, punchline or answer. It must work with audio only (no "look at this chart").
 - Length between {mn} and {mx} seconds of source time (use the timestamps). Never exceed {mx}.
 - Categories: funny, educative, or controversial. Moments must not overlap.
-- "hook": ONE sentence, news-style, naming the speaker ({speaker}), describing only what is actually said in the lines. Do not add any fact, number, or name that is not in the lines.
-- "quote_lines": 2-3 line ids from inside the moment that are the strongest quotable lines (the code copies them verbatim).
+- "hook": 1-2 sentences, dramatic but human (it opens an X post), naming the speaker ({speaker}) and the stakes, describing only what is actually said in the lines, with the money or business stake up front. Do not add any fact, number, or name that is not in the lines. No cliches (secret, shocking, insane, game-changer, "you won't believe"), no question, no hashtags, no engagement bait.
+- "quote_lines": 2-4 line ids from inside the moment, in order: the strongest quotable lines, each a complete sentence that stands alone (the code copies them verbatim into the X post).
 - "open_line": the id of the single most surprising or stakes-heavy line inside the moment (a famous name or a clear money stake, plain English). It may be the start line.
 - "host_question": true if start_line is an interviewer/host asking a question rather than the main speaker making a point.
 - "tangent_lines": ids of lines inside the moment that are an off-topic aside and can be removed without losing the thread (usually []). Never the first or last line.
@@ -70,7 +75,7 @@ def call_groq(prompt, key):
 def _lines_text(lines):
     return "\n".join(f"[{l['id']}] {mmss(l['start'])} {l['text']}" for l in lines)
 
-def llm_candidates(lines, n, speaker, lo=MIN_S, hi=MAX_S):
+def llm_candidates(lines, n, speaker, lo=MIN_S, hi=MAX_S, cap=MAX_S):
     gk, qk = os.environ.get("GEMINI_API_KEY"), os.environ.get("GROQ_API_KEY")
     full = _lines_text(lines)
     cands, used = [], None
@@ -90,7 +95,7 @@ def llm_candidates(lines, n, speaker, lo=MIN_S, hi=MAX_S):
             for ci, ch in enumerate(chunks):
                 if ci and kind == "groq": time.sleep(62)
                 per = min(12, n * 3) if len(chunks) == 1 else max(3, n * 2)
-                j, used = (call_gemini if kind == "gemini" else call_groq)(PROMPT.format(n=per, mn=int(lo), mx=int(min(MAX_S, hi + 4)), speaker=speaker, text=_lines_text(ch)), key)
+                j, used = (call_gemini if kind == "gemini" else call_groq)(PROMPT.format(n=per, mn=int(lo), mx=int(min(cap, hi + 4)), speaker=speaker, text=_lines_text(ch)), key)
                 out += j.get("clips", [])
             if out: return out, used
         except Exception as e:
@@ -108,19 +113,19 @@ def _num(c, k):
     try: v = float(c.get(k)); return max(0.0, min(100.0, v * 10)) if 0 < v <= 10 else None
     except Exception: return None
 
-def _fit(lines, words, c, allow_mid=False, lo=MIN_S, hi=MAX_S):
+def _fit(lines, words, c, allow_mid=False, lo=MIN_S, hi=MAX_S, cap=MAX_S):
     """Validate a proposal against the real transcript, snap the start to a standalone hook sentence (word-level), end on a complete sentence."""
     try: a, b = int(c["start_line"]), int(c["end_line"])
     except Exception: return None
     if not (0 <= a <= b < len(lines)): return None
     eff = lambda t0, t1: TR.effective_duration(words, t0, t1)   # length after pause removal
-    while b > a and (lines[b]["end"] - lines[a]["start"] > MAX_S - 0.4 or eff(lines[a]["start"], lines[b]["end"]) > hi or not H.TERMINAL.search(lines[b]["text"].strip())): b -= 1
+    while b > a and (lines[b]["end"] - lines[a]["start"] > cap - 0.4 or eff(lines[a]["start"], lines[b]["end"]) > hi or not H.TERMINAL.search(lines[b]["text"].strip())): b -= 1
     best = None
     for s in range(max(0, a - 2), min(b, a + 4) + 1):   # skip lead-in lines, or pull back 1-2 lines when a clearly stronger hook sentence sits just before
         o = H.opener_info(words, lines, s)
         if o["mid_thought"] and not allow_mid: continue
         dur = eff(o["t0"], lines[b]["end"])
-        if dur < lo or dur > hi or lines[b]["end"] - o["t0"] > MAX_S - 0.4: continue
+        if dur < lo or dur > hi or lines[b]["end"] - o["t0"] > cap - 0.4: continue
         hs, sent, why = H.hook_strength(words, o["i0"])
         opt = hs - 4 * abs(s - a) - (40 if o["mid_thought"] else 0)
         if best is None or opt > best[0]: best = (opt, s, o, hs, sent, why)
@@ -144,7 +149,7 @@ def _fit(lines, words, c, allow_mid=False, lo=MIN_S, hi=MAX_S):
             "open_line": c.get("open_line") if isinstance(c.get("open_line"), int) and s <= c.get("open_line") <= b else None,
             "tangent_lines": [x for x in (c.get("tangent_lines") or []) if isinstance(x, int) and s < x < b], "topic": str(c.get("topic") or "")[:40]}
 
-def heuristic_candidates(lines, words, n, lo=MIN_S, hi=MAX_S, pref=(18, 48)):
+def heuristic_candidates(lines, words, n, lo=MIN_S, hi=MAX_S, pref=(18, 48), cap=MAX_S):
     """Hook-first fallback/top-up: every line that opens cleanly on a strong sentence, ended on the last full sentence that fits."""
     out = []
     for i in range(len(lines)):
@@ -155,12 +160,12 @@ def heuristic_candidates(lines, words, n, lo=MIN_S, hi=MAX_S, pref=(18, 48)):
         j_best = None
         for j in range(i, len(lines)):
             d = TR.effective_duration(words, o["t0"], lines[j]["end"])
-            if lines[j]["end"] - o["t0"] > MAX_S - 0.4 or d > hi: break
+            if lines[j]["end"] - o["t0"] > cap - 0.4 or d > hi: break
             if d >= pref[0] and H.TERMINAL.search(lines[j]["text"].strip()) and d <= pref[1]: j_best = j
         if j_best is None:
             for j in range(i, len(lines)):
                 d = TR.effective_duration(words, o["t0"], lines[j]["end"])
-                if lines[j]["end"] - o["t0"] > MAX_S - 0.4 or d > hi: break
+                if lines[j]["end"] - o["t0"] > cap - 0.4 or d > hi: break
                 if d >= lo and H.TERMINAL.search(lines[j]["text"].strip()): j_best = j
         if j_best is None: continue
         t = " ".join(l["text"] for l in lines[i:j_best + 1])
@@ -179,10 +184,10 @@ def reason(parts, why, ti=None):
     return "; ".join(bits)
 
 def _pick_quotes(lines, f):
-    ids = f["quote_lines"][:3]
-    if not ids:  # no AI quotes: complete sentences (end in . ? !) of 6-35 words, spread across the clip, longest first
+    ids = f["quote_lines"][:4]   # X storytelling caption: 2-4 verbatim quotes
+    if len(ids) < 2:  # no (or one) AI quote: complete sentences (end in . ? !) of 6-35 words, spread across the clip, longest first, topped up to 3
         ok = [k for k in range(f["a"], f["b"] + 1) if re.search(r"[.?!]$", lines[k]["text"]) and 6 <= len(lines[k]["text"].split()) <= 35]
-        ids = sorted(sorted(ok, key=lambda k: -len(lines[k]["text"]))[:3]) or [f["a"], f["b"]]
+        ids = sorted(set(ids) | set(sorted(ok, key=lambda k: -len(lines[k]["text"]))[:max(0, 3 - len(ids))])) or [f["a"], f["b"]]
     return [lines[i]["text"] for i in sorted(set(ids))]
 
 def _hook_ok(hook, clip_text):
@@ -219,7 +224,7 @@ Hard rules:
 - Sound like a person talking, not an ad: plain words, sentence case, no exclamation marks, no emoji, no hashtags. No cliches (secret, unlock, game-changer, insane, shocking, mind-blowing, "here's why", "nobody tells you", "the truth about"). No engagement bait (watch till the end, wait for it, part 1, follow for more).
 - A question is only allowed if the clip answers it.
 - Style examples only (other topics): "Buffett paid $25 million for a candy company" / "He was 20. The door was locked." / "Why Burry sold everything in 2007" / "$4 billion gone in one weekend" / "Most index funds hold this stock" / "Munger said never borrow to invest". Bad: "The secret behind Buffett's insane returns" / "Unlocking wealth lessons" / "You won't believe this".
-- "post_line": ONE news-style sentence (max 25 words) that names {speaker} and says only what is said in the clip.
+- "post_line": the opening of an X post: 1-2 sentences (max 40 words), dramatic but human, that name {speaker} and the money or business stakes and say only what is said in the clip. No question, no cliches (secret, shocking, insane, game-changer), no hashtags, no engagement bait.
 Return ONLY JSON: {{"clips":[{{"id":int,"post_line":"...","options":[{{"type":"...","text":"...","evidence":"..."}}]}}]}}
 
 CLIPS:
@@ -245,6 +250,7 @@ def hook_options(texts, speaker):
     return {}
 
 def pick(lines, n, speaker, words=None, length=None, hooks=True):
+    cap = cap_for(length)
     n = max(1, min(int(n), 5))
     lo, hi = LENGTHS.get(length, (MIN_S, MAX_S))
     pref = (lo, hi) if length in LENGTHS else (18, 48)
@@ -254,13 +260,13 @@ def pick(lines, n, speaker, words=None, length=None, hooks=True):
             toks = l["text"].split(); step = (l["end"] - l["start"]) / max(1, len(toks)); l["i0"] = len(words)
             for k, t in enumerate(toks): words.append({"word": t, "start": l["start"] + k * step, "end": l["start"] + (k + 1) * step})
             l["i1"] = len(words) - 1
-    cands, used = llm_candidates(lines, n, speaker, lo, hi)
+    cands, used = llm_candidates(lines, n, speaker, lo, hi, cap)
     method = used or "heuristic (no AI quota available)"
     def build(allow_mid):
-        fit = [f for f in (_fit(lines, words, c, allow_mid, lo, hi) for c in cands) if f]
+        fit = [f for f in (_fit(lines, words, c, allow_mid, lo, hi, cap) for c in cands) if f]
         seen = {(f["a"], f["b"]) for f in fit}
-        for c in heuristic_candidates(lines, words, n, lo, hi, pref):
-            f = _fit(lines, words, c, allow_mid, lo, hi)
+        for c in heuristic_candidates(lines, words, n, lo, hi, pref, cap):
+            f = _fit(lines, words, c, allow_mid, lo, hi, cap)
             if f and (f["a"], f["b"]) not in seen: fit.append(f); seen.add((f["a"], f["b"]))
         return fit
     fitted = build(False)

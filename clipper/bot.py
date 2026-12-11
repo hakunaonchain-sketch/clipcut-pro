@@ -9,19 +9,24 @@ from . import tg, store as S, feedback as F, qc as Q
 
 JOBS = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "jobs.json"
 WAT = timezone(timedelta(hours=1))
-HELP = ("ClipCut Pro: finance podcast clips built for TikTok.\n\n"
+HELP = ("ClipCut Pro: finance podcast clips, built for X and TikTok.\n\n"
+        "Every clip comes as TWO files, labelled in the chat:\n"
+        "FOR X: 16:9 RAW. The untouched source window: no captions, no hook text, no overlay, natural pauses kept. Posted with a storytelling X caption "
+        "(a 1-2 sentence story hook naming the speaker, then 2-4 exact quotes with speaker labels).\n"
+        "FOR TIKTOK / SHORTS: 9:16 captioned, under 60 s: hook headline for the first 3 s, burned-in captions, dead space and filler trimmed. "
+        "Comes with a TikTok caption + 3-5 hashtags, an .srt, a QC score /100 (weak clips are never sent), music and edit tips, and a clip id like cc261211-2100-1.\n"
+        "Moments are picked for story: raw confessions, emotional or dark turning points, high-stakes money/career stories and famous names, with a full arc (stakes, tension, payoff).\n\n"
         "1) Send a link (YouTube, Google Drive, direct video URL) or a video file under 20 MB. Options in the same message:\n"
+        "story  (long raw 16:9 story clip for X only, 60-150 s, nothing cut; no 9:16 because TikTok/Shorts need under 60 s)\n"
         "clips=3  (most clips to send, 1-5; weak clips are never sent)\nspeaker=Name  (used in captions and hashtags)\n"
         "len=short|medium|long  (15-30 / 30-45 / 45-58 s; default aims for 20-40 s)\nfrom=20:00 to=45:00  (only that part)\n"
         "hook=off  (no headline card on the 9:16)\nteaser=off  (don't open on the boldest line)\nstrict  (only send 80+ clips)\n"
-        "raw  (no captions or text on screen, just cuts + transcript)\ntrim=off  (keep pauses)\n\n"
-        "Each clip comes as 9:16 + 16:9, an .srt file, a QC score /100 with the breakdown, 3 first-3-second hook lines, a TikTok caption with 3-5 hashtags, "
-        "music and edit tips, and a clip id like cc261211-2100-1.\n\n"
+        "raw  (old mode: both files with no captions or text, trimmed, plus transcript)\ntrim=off  (keep pauses in the 9:16)\n\n"
         "2) After posting, send the numbers with the clip id, e.g.\ncc261211-2100-1 views 1240 avg watch 9.5s full 14% likes 33 shares 4 saves 9 followers 2\n"
         "or a TikTok Studio screenshot with the clip id as the photo caption.\n\n"
         "3) /report  what works best so far (hook type, length, topic, opening) once there are 10+ clips per group, plus any proposed weight change\n"
         "/approve v2  apply a proposed weight version (never automatic)\n/weights  current scoring weights\n/log  last 10 clips\n\n"
-        "Replies take 5-15 minutes (free servers check every 5 minutes). Files over 20 MB: use a Google Drive link (anyone with the link).")
+        "Replies can take a while (free servers check about every 5 minutes, sometimes slower). Files over 20 MB: use a Google Drive link (anyone with the link).")
 
 def set_output(k, v):
     if os.environ.get("GITHUB_OUTPUT"):
@@ -96,13 +101,18 @@ def peek():
 
 def send_clip(chat, r, W):
     from . import pro
-    for ratio in ("9:16", "16:9"):
-        label = "9:16 TikTok" if ratio == "9:16" else "16:9 X/YouTube"
-        x = tg.send_video(chat, r["paths"][ratio], f"{r['clip_id']} · {label} · {r['verdict']} {r['qc_total']}/100", *((1080, 1920) if ratio == "9:16" else (1920, 1080)))
-        if not x.get("ok"): tg.send_message(chat, f"{r['clip_id']} {ratio} rendered but Telegram refused the upload: {x.get('description')}")
-    tg.send_document(chat, r["srt"], f"{r['clip_id']} subtitles (.srt)")
+    cid = r["clip_id"]
+    if "9:16" in r["paths"]:   # TikTok / Shorts first, X last: the X caption then sits right under the X file
+        x = tg.send_video(chat, r["paths"]["9:16"], f"{cid} · FOR TIKTOK / SHORTS · 9:16 captioned, hook text, pauses trimmed · {r['duration_s']:.0f} s · {r['verdict']} {r['qc_total']}/100", 1080, 1920)
+        if not x.get("ok"): tg.send_message(chat, f"{cid} 9:16 rendered but Telegram refused the upload: {x.get('description')}")
+    if r.get("x_raw"): xl = f"{cid} · FOR X · 16:9 RAW, no captions, no overlay, natural pauses · {r['x_duration_s']:.0f} s" + (" · STORY" if r.get("story") else "")
+    else: xl = f"{cid} · 16:9 (raw mode: no captions, trimmed) · {r['verdict']} {r['qc_total']}/100"
+    x = tg.send_video(chat, r["paths"]["16:9"], xl, 1920, 1080)
+    if not x.get("ok"): tg.send_message(chat, f"{cid} 16:9 rendered but Telegram refused the upload: {x.get('description')}")
+    if r.get("x_caption"): tg.send_message(chat, f"{cid} X caption (post with the 16:9 file):\n\n{r['x_caption']}")
+    if r.get("srt"): tg.send_document(chat, r["srt"], f"{cid} subtitles (.srt) for the 9:16")
     tg.send_message(chat, pro.message(r, W))
-    if r["mode"] == "raw" and r.get("transcript"): tg.send_message(chat, f"{r['clip_id']} transcript:\n\n{r['transcript']}")
+    if r["mode"] == "raw" and r.get("transcript"): tg.send_message(chat, f"{cid} transcript:\n\n{r['transcript']}")
 
 def process():
     from . import pro, download

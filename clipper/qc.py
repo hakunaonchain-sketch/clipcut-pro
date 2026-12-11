@@ -32,8 +32,8 @@ def length_frac(d, lo=20, hi=40):
     if 50 < d <= 60: return 0.2
     return 0.0
 
-def score(c, opening_text, opening_hs, clip_text, final_dur, pauses, fillers, teaser, W):
-    """c: pick result (parts 0-100, llm 0-100 or None). Returns dict(total, parts{name: points}, fracs, rejects[], verdict, fixes[])."""
+def score(c, opening_text, opening_hs, clip_text, final_dur, pauses, fillers, teaser, W, story=False):
+    """c: pick result (parts 0-100, llm 0-100 or None). story=True: raw 16:9 story clip for X (60-150 s is the target, natural pauses are the style, so no dead-space penalty). Returns dict(total, parts{name: points}, fracs, rejects[], verdict, fixes[])."""
     llm = c.get("llm") or {}
     first = clip_text[: max(80, len(clip_text) // 3)]
     topic_h = 1.0 if FAMOUS.search(clip_text) else 0.8 if (STAKE.search(clip_text) and H.NUMBER.search(clip_text)) else 0.6 if STAKE.search(clip_text) else 0.45 if H.FINANCE.search(clip_text) else 0.25
@@ -48,11 +48,11 @@ def score(c, opening_text, opening_hs, clip_text, final_dur, pauses, fillers, te
         "topic": _avg(topic_h, llm.get("stranger")),
         "opening": max(0.0, open_h if open_llm is None else 0.5 * open_h + 0.5 * open_llm) + (0.1 if teaser else 0.0),
         "keep_watching": _avg(min(1.0, 0.3 + 0.25 * bool(re.search(r"\?", first)) + 0.25 * bool(H.CONTRARIAN.search(first)) + 0.2 * bool(re.search(r"\b(but|why|how|what|secret|turns out|until)\b", first, re.I))), llm.get("curiosity")),
-        "dead_space": max(0.0, 1.0 - 0.15 * pauses - 0.1 * fillers),
+        "dead_space": 1.0 if story else max(0.0, 1.0 - 0.15 * pauses - 0.1 * fillers),
         "context_free": max(0.0, c["parts"]["standalone"] / 100.0 - 0.2 * min(2, len(JARGON.findall(clip_text)))),
         "payoff": c["parts"]["payoff"] / 100.0,
         "share_save": _avg(min(1.0, 0.3 + 0.3 * bool(H.CONTRARIAN.search(clip_text)) + 0.2 * bool(H.NUMBER.search(clip_text)) + 0.2 * bool(re.search(r"\b(you should|the rule|how to|never|always|lesson)\b", clip_text, re.I))), llm.get("share")),
-        "length": length_frac(final_dur, *W.get("length_target_s", [20, 40])),
+        "length": (1.0 if 60 <= final_dur <= 150 else 0.6 if 45 <= final_dur < 60 else 0.0) if story else length_frac(final_dur, *W.get("length_target_s", [20, 40])),
     }
     fr = {k: max(0.0, min(1.0, v)) for k, v in fr.items()}
     crit = W["criteria"]
@@ -64,7 +64,7 @@ def score(c, opening_text, opening_hs, clip_text, final_dur, pauses, fillers, te
     if not teaser and o.endswith("?") and QUESTION_ANSWER.search(re.split(r"(?<=\?)\s+", clip_text, 1)[-1] if "?" in clip_text else ""): rejects.append("opens on a question that someone else answers")
     if H.MID_THOUGHT.search(o) or re.match(r"^(um|uh|yeah|so|like)\b", o, re.I): rejects.append("first 2 seconds are filler or mid-thought")
     if H.ANAPHORA.search(o) and not FAMOUS.search(o): rejects.append("needs an earlier part of the episode to make sense")
-    if final_dur > 60: rejects.append("longer than 60 s")
+    if final_dur > (155 if story else 60): rejects.append("longer than 155 s (story mode)" if story else "longer than 60 s")
     if vague_q and not teaser: rejects.append("opens on a vague question with no name or money stake")
     verdict = "REJECT" if rejects or total < W["rework_at"] else "PUBLISH" if total >= W["publish_at"] else "REWORK"
     fixes = []
