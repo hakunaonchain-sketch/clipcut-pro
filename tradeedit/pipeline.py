@@ -2,7 +2,7 @@
 -> mix (-14 LUFS) -> mux -> QC -> X caption + credit + numbers list."""
 import json, os, re, subprocess
 from pathlib import Path
-from . import ocr, plan as PL, compose, audio, transcribe as TR, qc, caption as CAP
+from . import ocr, plan as PL, compose, audio, transcribe as TR, qc, caption as CAP, coin as COIN
 
 MAX_SRC = float(os.environ.get("MAX_SOURCE_SECONDS", "2000"))
 
@@ -68,17 +68,19 @@ def run(src, work, opts, log=print, overrides=None):
     if not P: return {"status": "no_panel", "message": "I couldn't find a Bought / Sold / Holding / PnL panel on screen, so I won't put numbers on cards. Send a clip where the position panel is visible."}
     ev, recs = ocr.events(recs)
     ev = apply_overrides(ev, overrides)
-    coin = opts.get("coin") or ocr.coin_name(cfr, P, (ev.get("sell") or ev.get("peak") or ev.get("buy") or {"t": 1})["t"])
+    log("Transcribing the voice (Groq Whisper)...")
+    words, engine = TR.transcribe(cfr, work)
+    coin_how = "given"
+    coin = opts.get("coin")
+    if not coin: coin, coin_how = COIN.detect(cfr, P, (ev.get("sell") or ev.get("peak") or ev.get("buy") or {"t": 1})["t"], work, words)
     if not (ev.get("sell") or ev.get("peak")):
         return {"status": "no_events", "message": "The panel is visible but no number held steady across two frames, so nothing can go on a card."}
     doubts = [] if overrides is not None else check_numbers(cfr, ev, work, log)
-    if not coin: doubts.append("coin name not readable on screen: reply coin=TICKER")
+    if not coin: doubts.append("coin name not readable on screen, by vision or in what he says: reply coin=TICKER")
     if doubts and overrides is None:
         e = ev.get("sell") or ev.get("peak")
         crop = ocr.crop_image(cfr, e["lab"], e["box"], e["t"], work / "confirm.png")
         return {"status": "confirm", "ev": {k: {x: v[x] for x in ("t", "text")} for k, v in ev.items()}, "doubts": doubts, "crop": str(crop), "coin": coin}
-    log("Transcribing the voice (Groq Whisper)...")
-    words, engine = TR.transcribe(cfr, work)
     pl = PL.make(ev, words, coin, opts.get("streamer_name"), dur)
     log(f"Rendering the {pl['total']:.1f} s edit...")
     silent = compose.render(cfr, pl, work / "silent.mp4")
@@ -90,4 +92,4 @@ def run(src, work, opts, log=print, overrides=None):
     q = qc.run(out, pl, recs, work)
     cap = CAP.make(words, pl, opts, ev)
     return {"status": "ok", "path": str(out), "plan": pl, "qc": q, "caption": cap["caption"], "credit": cap["credit"], "quotes": cap["quotes"],
-            "numbers": pl["numbers_used"], "notes": notes + cap["notes"], "engine": engine, "coin": pl["coin"], "loss": pl["loss"]}
+            "numbers": pl["numbers_used"], "notes": notes + cap["notes"], "engine": engine, "coin": pl["coin"], "coin_how": coin_how, "loss": pl["loss"]}

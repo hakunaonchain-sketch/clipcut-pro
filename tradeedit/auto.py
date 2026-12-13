@@ -14,6 +14,10 @@ def run(url, work, opts, emit, log=print):
     if res is None: raise RuntimeError("Couldn't read this link as a stream to scan. Add from=HH:MM:SS to=HH:MM:SS around the trade.")
     recs, total = res
     full, partial = scan.find_trades(recs, total)
+    try:
+        import json
+        (work / "scan_recs.json").write_text(json.dumps([{k: (v["text"] if isinstance(v, dict) and "text" in v else v) for k, v in r.items() if k in ("t", "consistent", "bought", "sold", "holding", "pnl")} for r in recs]))
+    except Exception: pass
     full.sort(key=lambda t: -abs(t.get("pnl_value", 0))); picked = full[:MAX_TRADES]; picked.sort(key=lambda t: t["start"])
     for i, t in enumerate(picked, 1): t["id"] = f"t{i}"
     emit("found", trades=picked, skipped=full[MAX_TRADES:], partial=partial, scan_s=time.time() - t_start)
@@ -21,7 +25,14 @@ def run(url, work, opts, emit, log=print):
     for t in picked:
         d = work / t["id"]; d.mkdir(exist_ok=True)
         try:
-            src = download.fetch(url, d, section=(t["start"], t["end"]))
+            log(f"{t['id']}: downloading the cut")
+            src = None
+            for k in range(3):
+                try: src = download.fetch(url, d, section=(t["start"], t["end"])); break
+                except Exception as e:
+                    if k == 2: raise
+                    time.sleep(20 * (k + 1))
+            log(f"{t['id']}: reading numbers and editing")
             r = pipeline.run(src, d / "out", dict(opts), log=lambda s: None)
             r["trade"] = t; emit("result", trade=t, r=r); out.append(r)
         except Exception as e:

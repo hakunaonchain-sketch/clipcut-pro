@@ -198,13 +198,19 @@ def events(recs):
     if not st: return ev, recs
     def pick(r, k): return {"t": r["t"], "text": r[k]["text"], "value": r[k]["value"], "lab": r["lab"], "box": r["box"],
                             "t2": recs[recs.index(r) + 1]["t"], "dot_inserted": bool(r[k].get("dot_inserted"))}
-    pos = [i for i in st if recs[i]["bought"]["value"] > 0]
+    def flat(r): return r["bought"]["value"] == 0 or (r["sold"]["value"] > 0 and r["holding"]["value"] == 0)
+    pos = [i for i in st if not flat(recs[i])]
+    if not pos: pos = [i for i in st if recs[i]["bought"]["value"] > 0]
     if not pos: return ev, recs
-    first = recs[pos[0]]
+    # IN = first open frame right after a flat one (no position / previous trade closed). Bought on Axiom moves with the SOL price,
+    # so a changed Bought text is NOT a buy.
+    k0 = next((i for i in pos if any(flat(recs[j]) for j in st if j < i)), None)
+    first = recs[k0 if k0 is not None else pos[0]]
     ev["buy"] = pick(first, "bought")
-    # IN seen inside this clip: an earlier stable frame showed no position (Bought $0) or a different Bought
-    ev["buy"]["in_seen"] = any(recs[i]["bought"]["text"] != first["bought"]["text"] for i in st if i < pos[0])
-    pre = [i for i in pos if recs[i]["sold"]["value"] == 0 and recs[i]["bought"]["text"] == first["bought"]["text"]]
+    pct = abs(first["pnl"]["value"]) / max(1e-6, first["bought"]["value"])
+    ev["buy"]["in_seen"] = k0 is not None and pct <= 0.3
+    b0 = first["bought"]["value"]
+    pre = [i for i in pos if recs[i]["t"] >= first["t"] and recs[i]["sold"]["value"] == 0 and abs(recs[i]["bought"]["value"] - b0) <= 0.1 * b0]
     if pre:
         ev["first_pnl"] = pick(recs[pre[0]], "pnl")
         ev["peak"] = pick(recs[max(pre, key=lambda i: recs[i]["pnl"]["value"])], "pnl")

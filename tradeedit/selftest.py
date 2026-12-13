@@ -9,6 +9,10 @@ def main():
     t0 = time.time(); url = sys.argv[1]; rest = " ".join(sys.argv[2:]); o = parse_options(rest)
     out = Path("selftest-out"); out.mkdir(exist_ok=True); work = Path("selftest-work")
     ov = o.pop("overrides", None)
+    if not o.get("streamer"):
+        from .bot import infer_streamer
+        h = infer_streamer(url)
+        if h: o["streamer"] = h; o["streamer_name"] = h
     if re.search(r"\bok\b", rest) and ov is None: ov = {}
     if "from" not in o and not re.search(r"drive\.google", url):
         p = subprocess.run([sys.executable, "-m", "yt_dlp", "--print", "duration", "--no-playlist", url], capture_output=True, text=True)
@@ -27,6 +31,7 @@ def main():
                     log.append({"trade": kw["trade"], "result": r}); print(json.dumps(log[-1], default=str)[:4000], flush=True)
                 else: log.append({"error": kw.get("err"), "trade": kw.get("trade")}); print(log[-1], flush=True)
             _, secs = auto.run(url, work, o, emit)
+            if (work / "scan_recs.json").exists(): shutil.copy(work / "scan_recs.json", out)
             log.append({"total_s": time.time() - t0}); (out / "result.json").write_text(json.dumps(log, indent=1, default=str)); return
     if "from" in o and not re.search(r"drive\.google", url): src = download.fetch(url, work, section=(o.pop("from"), o.pop("to", None)))
     else: src = download.fetch(url, work)
