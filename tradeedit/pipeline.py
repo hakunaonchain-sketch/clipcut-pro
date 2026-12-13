@@ -72,7 +72,7 @@ def run(src, work, opts, log=print, overrides=None):
     words, engine = TR.transcribe(cfr, work)
     coin_how = "given"
     coin = opts.get("coin")
-    if not coin: coin, coin_how = COIN.detect(cfr, P, (ev.get("sell") or ev.get("peak") or ev.get("buy") or {"t": 1})["t"], work, words)
+    if not coin: coin, coin_how = COIN.detect(cfr, P, [ev[k]["t"] + d for k, d in (("buy", 1.0), ("buy", 3.0), ("sell", 0.0), ("peak", 0.0)) if ev.get(k)] or [1], work, words)
     if not (ev.get("sell") or ev.get("peak")):
         return {"status": "no_events", "message": "The panel is visible but no number held steady across two frames, so nothing can go on a card."}
     doubts = [] if overrides is not None else check_numbers(cfr, ev, work, log)
@@ -80,7 +80,7 @@ def run(src, work, opts, log=print, overrides=None):
     if doubts and overrides is None:
         e = ev.get("sell") or ev.get("peak")
         crop = ocr.crop_image(cfr, e["lab"], e["box"], e["t"], work / "confirm.png")
-        return {"status": "confirm", "ev": {k: {x: v[x] for x in ("t", "text")} for k, v in ev.items()}, "doubts": doubts, "crop": str(crop), "coin": coin}
+        return {"gemini_errors": ocr.GEM_ERRORS[-5:], "status": "confirm", "ev": {k: {x: v[x] for x in ("t", "text")} for k, v in ev.items()}, "doubts": doubts, "crop": str(crop), "coin": coin}
     pl = PL.make(ev, words, coin, opts.get("streamer_name"), dur)
     log(f"Rendering the {pl['total']:.1f} s edit...")
     silent = compose.render(cfr, pl, work / "silent.mp4")

@@ -2,7 +2,7 @@
 independent reads agreed. Pipeline: locate the Bought/Sold/Holding/PnL label row with full-frame tesseract, track it with template
 matching, OCR each value column with several preprocessing variants, keep a value only when reads agree, then cross-check with the
 panel identity  PnL = Sold + Holding - Bought  (used only to choose between OCR'd candidates, never to compute a number)."""
-import base64, json, os, re, subprocess, tempfile
+import time, base64, json, os, re, subprocess, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 import cv2, numpy as np, requests
@@ -239,18 +239,21 @@ def crop_image(path, lab, val, t, dest):
     cv2.imwrite(str(dest), c); return dest
 
 GEM_MODELS = os.environ.get("GEMINI_VISION_MODEL", "gemini-2.5-flash,gemini-3.5-flash,gemini-2.5-flash-lite").split(",")
-def gemini_json(prompt, img_path=None):
+GEM_ERRORS = []
+def gemini_json(prompt, img_path=None, _retry=False):
     key = os.environ.get("GEMINI_API_KEY")
-    if not key: return None
+    if not key: GEM_ERRORS.append("no GEMINI_API_KEY"); return None
     parts = [{"text": prompt}]
     if img_path: parts.append({"inline_data": {"mime_type": "image/png" if str(img_path).endswith(".png") else "image/jpeg", "data": base64.b64encode(open(img_path, "rb").read()).decode()}})
     for m in GEM_MODELS:
         try:
             r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m.strip()}:generateContent", params={"key": key}, timeout=120,
                               json={"contents": [{"parts": parts}], "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}})
-            if r.status_code != 200: continue
+            if r.status_code in (429, 500, 503) and not _retry:
+                GEM_ERRORS.append(f"{m}: HTTP {r.status_code}"); time.sleep(15); return gemini_json(prompt, img_path, _retry=True)
+            if r.status_code != 200: GEM_ERRORS.append(f"{m}: HTTP {r.status_code} {r.text[:160]}"); continue
             return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
-        except Exception: continue
+        except Exception as e: GEM_ERRORS.append(f"{m}: {type(e).__name__} {str(e)[:120]}"); continue
     return None
 
 def gemini_read(img_path):

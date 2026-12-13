@@ -13,7 +13,7 @@ def run(url, work, opts, emit, log=print):
     res = scan.scan_vod(url, int(os.environ.get("SCAN_EVERY_S", "20")), log=log)
     if res is None: raise RuntimeError("Couldn't read this link as a stream to scan. Add from=HH:MM:SS to=HH:MM:SS around the trade.")
     recs, total = res
-    full, partial = scan.find_trades(recs, total)
+    full, partial = scan.find_trades(recs, total, log=log)
     try:
         import json
         (work / "scan_recs.json").write_text(json.dumps([{k: (v["text"] if isinstance(v, dict) and "text" in v else v) for k, v in r.items() if k in ("t", "consistent", "bought", "sold", "holding", "pnl")} for r in recs]))

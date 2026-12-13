@@ -8,6 +8,10 @@ on:
         description: "Self-test: run the trading-edit pipeline on this link (no Telegram); outputs uploaded as an artifact"
         required: false
         default: ""
+      max_trades:
+        description: "Self-test: most trades to edit from a long VOD"
+        required: false
+        default: "6"
       test_opts:
         description: "Self-test options, e.g. from=1:04:15 to=1:04:40 coin=GOAT streamer=@handle ok (no from/to on a long VOD = scan for trades)"
         required: false
@@ -64,6 +68,7 @@ jobs:
         run: python -m tradeedit.bot poll
       - name: Self-test (no Telegram)
         if: github.event.inputs.test_url != ''
+        env: { MAX_TRADES: "${{ github.event.inputs.max_trades || '6' }}" }
         run: python -m tradeedit.selftest "${{ github.event.inputs.test_url }}" ${{ github.event.inputs.test_opts }}
       - uses: actions/upload-artifact@v4
         if: always() && github.event.inputs.test_url != ''
