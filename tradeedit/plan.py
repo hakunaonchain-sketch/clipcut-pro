@@ -87,8 +87,17 @@ def make(ev, words, coin, streamer, dur):
         s1 = min(dur - 0.05, tP + 20, max([tP + 3.0] + [e + 0.3 for e in ends]))
     sp = _speech(words, s0, s1 + 4)
     if sp and sp[0][0] < s0 + 2 and sp[0][0] > s0 - 6: s0 = max(0.0, sp[0][0] - 0.3)
-    for a, b in sp:
-        if a < s1 and b > s1 and b - s1 < 5: s1 = min(dur - 0.05, b + 0.3)
+    # never cut the voice mid-sentence: run on to the end of the sentence being spoken at s1 (max +8 s)
+    talking = [w for w in words if w["start"] < s1 <= w["end"] + 0.7]
+    if talking:
+        later = [w for w in words if w["start"] >= talking[0]["start"] and w["end"] <= s1 + 8]
+        stop = next((w for w in later if w["end"] >= s1 - 0.2 and re.search(r"[.?!]$", w["word"])), None)
+        if stop is None and later:
+            stop = later[0]
+            for w in later[1:]:
+                if w["start"] - stop["end"] > 0.7: break
+                stop = w
+        if stop: s1 = min(dur - 0.05, max(s1, stop["end"] + 0.35))
     keep = [(a - 0.15, b + 0.2) for a, b in sp if a < s1]
     if tP is not None: keep.append((tP - 0.7, tP + 1.9))
     if tS is not None: keep.append((tS - 0.9, tS + 1.8))
