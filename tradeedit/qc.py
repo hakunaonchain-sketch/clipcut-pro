@@ -16,7 +16,8 @@ def run(out, pl, recs, work):
     checks["30 fps"] = abs(num / den - 30) < 0.01
     L = lufs(out); checks["-14 LUFS +-1"] = L is not None and abs(L + 14) <= 1
     cap = cv2.VideoCapture(str(out)); n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); tiles, dark = [], 0
-    for i in np.linspace(5, n - 10, 12).astype(int):
+    oz = int(pl["outro_at"] * 30); idx = [i for i in np.linspace(5, n - 10, 16).astype(int) if not (oz - 3 <= i <= oz + 15)][:12]   # skip the outro crossfade
+    for i in idx:
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(i)); ok, f = cap.read()
         if not ok: continue
         if f.mean() < 6: dark += 1

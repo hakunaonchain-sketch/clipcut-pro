@@ -66,7 +66,8 @@ def captions(words, segs, t_end):
         out.append([a, b, runs]); grp.clear()
     for w in ws:
         grp.append(w)
-        if len(grp) >= 3 or re.search(r"[.,?!]$", w[2]) or (len(grp) >= 2 and len("".join(g[2] for g in grp)) > 14): flush()
+        ends_weak = re.sub(r"[^\w']", "", w[2]).lower() in STOP and len(grp) < 4
+        if re.search(r"[.,?!]$", w[2]) or len(grp) >= 4 or (not ends_weak and (len(grp) >= 3 or (len(grp) >= 2 and len("".join(g[2] for g in grp)) > 14))): flush()
     flush()
     for i in range(len(out) - 1): out[i][1] = min(max(out[i][1], out[i][0] + 0.35), out[i + 1][0])
     if out: out[-1][1] = min(out[-1][1] + 0.3, t_end)
