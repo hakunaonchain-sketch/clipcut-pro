@@ -198,9 +198,13 @@ def events(recs):
     if not st: return ev, recs
     def pick(r, k): return {"t": r["t"], "text": r[k]["text"], "value": r[k]["value"], "lab": r["lab"], "box": r["box"],
                             "t2": recs[recs.index(r) + 1]["t"], "dot_inserted": bool(r[k].get("dot_inserted"))}
-    first = recs[st[0]]
-    if first["bought"]["value"] > 0: ev["buy"] = pick(first, "bought")
-    pre = [i for i in st if recs[i]["sold"]["value"] == 0]
+    pos = [i for i in st if recs[i]["bought"]["value"] > 0]
+    if not pos: return ev, recs
+    first = recs[pos[0]]
+    ev["buy"] = pick(first, "bought")
+    # IN seen inside this clip: an earlier stable frame showed no position (Bought $0) or a different Bought
+    ev["buy"]["in_seen"] = any(recs[i]["bought"]["text"] != first["bought"]["text"] for i in st if i < pos[0])
+    pre = [i for i in pos if recs[i]["sold"]["value"] == 0 and recs[i]["bought"]["text"] == first["bought"]["text"]]
     if pre:
         ev["first_pnl"] = pick(recs[pre[0]], "pnl")
         ev["peak"] = pick(recs[max(pre, key=lambda i: recs[i]["pnl"]["value"])], "pnl")

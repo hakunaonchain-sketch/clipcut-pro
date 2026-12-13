@@ -1,7 +1,7 @@
 name: clipcut-pro
 on:
   schedule:
-    - cron: "*/5 * * * *"   # public repo: Actions minutes are free; GitHub may delay scheduled runs
+    - cron: "*/10 * * * *"   # backup starter only: the poller below long-polls Telegram for ~5.5 h and re-dispatches itself
   workflow_dispatch:
     inputs:
       test_url:
@@ -9,22 +9,20 @@ on:
         required: false
         default: ""
       test_opts:
-        description: "Self-test options, e.g. from=1:04:15 to=1:04:40 coin=GOAT streamer=@handle ok"
+        description: "Self-test options, e.g. from=1:04:15 to=1:04:40 coin=GOAT streamer=@handle ok (no from/to on a long VOD = scan for trades)"
         required: false
         default: ""
-      warm_install:
-        description: "Also run the install steps (to check/time them)"
-        type: boolean
-        default: false
 concurrency:
-  group: clipcut-pro
+  # exactly one Telegram poller at a time (a newer start waits in the queue); self-tests run in their own group
+  group: ${{ github.event.inputs.test_url != '' && format('clipcut-pro-test-{0}', github.run_id) || 'clipcut-pro' }}
   cancel-in-progress: false
 permissions:
   contents: write
+  actions: write
 jobs:
   edit:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 350
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       ALLOWED_USER_ID: ${{ secrets.ALLOWED_USER_ID }}
@@ -35,6 +33,8 @@ jobs:
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
       OMP_THREAD_LIMIT: "1"     # tesseract runs many small jobs in parallel; its own threading would thrash the runner
       STORE_DIR: ${{ github.workspace }}/store
+      POLL_MINUTES: "330"
+      HARD_MINUTES: "340"
     steps:
       - uses: actions/checkout@v4
       - name: Load encrypted store (data branch)
@@ -42,12 +42,7 @@ jobs:
           git fetch origin data:data 2>/dev/null && git worktree add store data || { mkdir -p store; echo "no data branch yet"; }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
-      - name: Check Telegram
-        id: peek
-        if: github.event.inputs.test_url == ''
-        run: pip install -q requests cryptography && python -m tradeedit.bot peek
       - name: Install tools
-        if: steps.peek.outputs.has_jobs == 'true' || github.event.inputs.test_url != '' || github.event.inputs.warm_install == 'true'
         run: |
           pip install -q -r requirements.txt &
           PIP=$!
@@ -64,9 +59,9 @@ jobs:
           fi
           wait $APT; wait $PIP
           tesseract --version | head -1
-      - name: Make edits
-        if: steps.peek.outputs.has_jobs == 'true'
-        run: python -m tradeedit.bot process
+      - name: Poll Telegram and make edits
+        if: github.event.inputs.test_url == ''
+        run: python -m tradeedit.bot poll
       - name: Self-test (no Telegram)
         if: github.event.inputs.test_url != ''
         run: python -m tradeedit.selftest "${{ github.event.inputs.test_url }}" ${{ github.event.inputs.test_opts }}
@@ -81,6 +76,10 @@ jobs:
           if [ ! -d .git ] && [ ! -f .git ]; then git init -q -b data && git remote add origin "$(git -C .. remote get-url origin)"; git -C .. config --get http.https://github.com/.extraheader >/dev/null && git config http.https://github.com/.extraheader "$(git -C .. config --get http.https://github.com/.extraheader)"; fi
           git add -A && (git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "store update" || exit 0)
           git push -q origin HEAD:data
+      - name: Hand over to the next poller
+        if: always() && github.event.inputs.test_url == '' && github.ref == 'refs/heads/main'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run clipcut.yml --repo "${{ github.repository }}" --ref main || echo "re-dispatch failed; the cron backup will start the next poller"
       - name: Tell Telegram if it crashed
-        if: failure() && steps.peek.outputs.has_jobs == 'true'
+        if: failure() && github.event.inputs.test_url == ''
         run: python -m tradeedit.bot fail

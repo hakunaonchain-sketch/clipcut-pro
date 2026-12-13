@@ -35,7 +35,7 @@ def build_segs(keep, s0, s1):
         if a > t:
             g = a - t
             if g <= 0.8: add(t, a, 1.0)
-            else: add(t, a, min(8.0, max(2.0, g / 1.0))); cuts.append(o)
+            else: add(t, a, min(8.0, max(2.0, g / 1.0)) if g <= 20 else min(120.0, max(8.0, g / 2.5))); cuts.append(o)
         add(a, b, 1.0); t = b
     if s1 > t: add(t, s1, 1.0 if s1 - t <= 0.8 else min(8.0, max(2.0, (s1 - t) / 1.0)))
     return segs, cuts, o
@@ -82,12 +82,14 @@ def make(ev, words, coin, streamer, dur):
     if not anchor: raise ValueError("no stable peak or sell read on screen")
     tP = peak["t"] if peak else None; tS = sell["t"] if sell else None
     s0 = max(0.0, min(anchor) - 7.0)
-    s1 = min(dur - 0.05, (tS + 2.6) if tS else (tP + 3.0))
+    s1 = min(dur - 0.05, (tS + 5.0) if tS else (tP + 3.0))
     if not tS:
         ends = [w["end"] for w in words if w["start"] > tP - 8]
         s1 = min(dur - 0.05, tP + 20, max([tP + 3.0] + [e + 0.3 for e in ends]))
+    in_seen = bool(buy and buy.get("in_seen"))
+    if in_seen: s0 = max(0.0, buy["t"] - 3.0)          # the cut always starts at the buy (IN) with a short lead-in
     sp = _speech(words, s0, s1 + 4)
-    if sp and sp[0][0] < s0 + 2 and sp[0][0] > s0 - 6: s0 = max(0.0, sp[0][0] - 0.3)
+    if not in_seen and sp and sp[0][0] < s0 + 2 and sp[0][0] > s0 - 6: s0 = max(0.0, sp[0][0] - 0.3)
     # never cut the voice mid-sentence: run on to the end of the sentence being spoken at s1 (max +8 s)
     talking = [w for w in words if w["start"] < s1 <= w["end"] + 0.7]
     if talking:
@@ -100,6 +102,10 @@ def make(ev, words, coin, streamer, dur):
                 stop = w
         if stop: s1 = min(dur - 0.05, max(s1, stop["end"] + 0.35))
     keep = [(a - 0.15, b + 0.2) for a, b in sp if a < s1]
+    if s1 - s0 > 60:   # long trade: speech kept at 1x only around the buy, the peak and the sell; the middle is speed-ramped
+        zones = [(tS - 15 if tS else s1 - 15, s1 + 1)] + ([(buy["t"] - 2, buy["t"] + 8)] if in_seen else []) + ([(tP - 3, tP + 3)] if tP is not None else [])
+        keep = [k for k in keep if any(k[0] < z1 and k[1] > z0 for z0, z1 in zones)]
+    if in_seen: keep.append((buy["t"] - 1.5, buy["t"] + 2.5))
     if tP is not None: keep.append((tP - 0.7, tP + 1.9))
     if tS is not None: keep.append((tS - 0.9, tS + 1.8))
     keep = _merge(keep)
@@ -123,6 +129,9 @@ def make(ev, words, coin, streamer, dur):
     oP = out_t(segs, tP) if tP is not None else None
     oS = out_t(segs, tS) if tS is not None else None
     b1t = HOOK + 0.9
+    if buy and buy.get("in_seen"):
+        ob = out_t(segs, buy["t"])
+        if ob is not None: b1t = max(HOOK + 0.4, ob)
     first_zoom = b1t - 0.6
     # badge 1: buy reading (number is on screen for the whole pre-sell stretch)
     end1 = max(oP + 1.8, b1t + 2.6) if oP else ((oS - 0.3) if oS else oz)

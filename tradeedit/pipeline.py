@@ -4,7 +4,7 @@ import json, os, re, subprocess
 from pathlib import Path
 from . import ocr, plan as PL, compose, audio, transcribe as TR, qc, caption as CAP
 
-MAX_SRC = float(os.environ.get("MAX_SOURCE_SECONDS", "240"))
+MAX_SRC = float(os.environ.get("MAX_SOURCE_SECONDS", "2000"))
 
 def probe(p):
     j = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", str(p)]))
@@ -59,7 +59,12 @@ def run(src, work, opts, log=print, overrides=None):
     notes = ["Source wasn't 16:9, so it is fitted inside 16:9 on a blurred background (no crop)."] if reframed else []
     dur = probe(cfr)["dur"]
     log("Reading the trade panel (OCR every 0.25 s)...")
-    P, recs = ocr.scan(cfr, 0, dur, 0.25, log=lambda *a: print(*a))
+    if dur <= 120: P, recs = ocr.scan(cfr, 0, dur, 0.25, log=lambda *a: print(*a))
+    else:   # long trade: dense around the buy and the sell, coarse in the middle
+        P, r1 = ocr.scan(cfr, 0, 40, 0.25, log=lambda *a: print(*a))
+        _, r2 = ocr.scan(cfr, 40, dur - 60, max(1.0, (dur - 100) / 200), log=lambda *a: print(*a))
+        _, r3 = ocr.scan(cfr, dur - 60, dur, 0.25, log=lambda *a: print(*a))
+        recs = sorted(r1 + r2 + r3, key=lambda r: r["t"])
     if not P: return {"status": "no_panel", "message": "I couldn't find a Bought / Sold / Holding / PnL panel on screen, so I won't put numbers on cards. Send a clip where the position panel is visible."}
     ev, recs = ocr.events(recs)
     ev = apply_overrides(ev, overrides)

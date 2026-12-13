@@ -35,8 +35,8 @@ def send_document(chat_id, path, caption=None):
     with open(path, "rb") as f:
         return _post(f"{_base()}/sendDocument", data={"chat_id": chat_id, "caption": (caption or "")[:1000]}, files={"document": f}, timeout=300).json()
 
-def get_updates(offset=None):
-    return api("getUpdates", timeout=0, allowed_updates=["message"], **({"offset": offset} if offset else {}))
+def get_updates(offset=None, timeout=0):
+    return _post(f"{_base()}/getUpdates", json={"timeout": timeout, "allowed_updates": ["message"], **({"offset": offset} if offset else {})}, timeout=timeout + 30).json()
 
 def download_file(file_id, dest):
     info = api("getFile", file_id=file_id)
