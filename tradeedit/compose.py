@@ -21,7 +21,7 @@ def pop(t, t0, t1, fin=0.25, fout=0.2):
 
 def _runs(runs): return [(txt, COLORS.get(c, c) if isinstance(c, str) else tuple(c)) for txt, c in runs]
 def pill(runs, sz=58, w="Black", bg=(12, 14, 20, 235), border=None, pad=(34, 16)):
-    runs = _runs(runs); f = F(sz, w); tw = sum(f.getlength(r[0]) for r in runs); asc, desc = f.getmetrics(); th = asc + desc
+    runs = _runs(runs); bg = tuple(bg); f = F(sz, w); tw = sum(f.getlength(r[0]) for r in runs); asc, desc = f.getmetrics(); th = asc + desc
     Wd = int(tw + 2 * pad[0]); Hd = int(th + 2 * pad[1]); r = Hd // 2
     im = Image.new("RGBA", (Wd + 40, Hd + 40), (0, 0, 0, 0))
     if border:
@@ -70,7 +70,7 @@ class Renderer:
         self.VIG = np.clip(1 - 0.28 * np.maximum(r - 0.55, 0) ** 1.5, 0, 1).astype(np.float32)[..., None]
         del yy, xx, dx, dy, r
         self.sp = {k: pill(**v) for k, v in plan["sprites"].items()}
-        self.caps = [(a, b, textsp(runs, 84)) for a, b, runs in plan["captions"]]
+        self.caps = [(a, b, pill(runs, 72, "ExtraBold", bg=(8, 10, 14, 215), pad=(30, 10))) for a, b, runs in plan["captions"]]   # solid backing: legible over busy charts and the webcam
         self.tag = textsp([("@hakuna_clips", "W")], 34, "ExtraBold", 4)
         self.card = card(plan["card"])
         last = self.segs[-1][3]
