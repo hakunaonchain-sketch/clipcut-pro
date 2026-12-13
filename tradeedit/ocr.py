@@ -153,49 +153,65 @@ def _consistent(r):
     try: return abs((r["sold"]["value"] + r["holding"]["value"] - r["bought"]["value"]) - r["pnl"]["value"]) <= 0.15 + 0.002 * abs(r["pnl"]["value"])
     except (KeyError, TypeError): return False
 
+def _try_dot(r, k):
+    """Insert a decimal point into an undotted read when that is the only way the panel identity holds (one placement only)."""
+    v = r.get(k)
+    if not v or v["has_dot"] or len(v["digits"]) < 2: return None
+    hits = []
+    for pos in range(1, len(v["digits"])):
+        num = v["digits"][:pos] + "." + v["digits"][pos:]
+        val = float(num) * (-1 if v["value"] < 0 else 1)
+        text = v["text"].replace(v["digits"], num, 1)
+        trial = dict(r); trial[k] = dict(v, text=text, value=val, has_dot=True, dot_inserted=True)
+        if _consistent(trial): hits.append(trial[k])
+    return hits[0] if len(hits) == 1 else None
+
 def fix_dots(recs):
-    """An undotted read ($4528) takes the dotted form a neighbouring frame read for the same digits ($452.8) only when the panel identity then holds."""
+    """Undotted reads ($4528) become dotted only if (a) a neighbouring frame read the same digits with a dot, or (b) exactly one dot
+    placement makes PnL = Sold + Holding - Bought hold. Otherwise the frame stays inconsistent and is never used."""
     for i, r in enumerate(recs):
         if not r.get("visible"): continue
+        r["consistent"] = _consistent(r)
+        if r["consistent"]: continue
+        cand = dict(r)
         for k in LABELS:
-            v = r.get(k)
+            v = cand.get(k)
             if not v or v["has_dot"]: continue
-            for j in range(max(0, i - 8), min(len(recs), i + 9)):
+            for j in sorted(range(max(0, i - 8), min(len(recs), i + 9)), key=lambda j: abs(j - i)):
                 w = recs[j].get(k)
-                if w and w["has_dot"] and w["digits"] == v["digits"]:
-                    trial = dict(r); trial[k] = dict(w, agree=v["agree"], borrowed=recs[j]["t"])
-                    if _consistent(trial): r[k] = trial[k]; break
+                if w and w["has_dot"] and w["digits"] == v["digits"]: cand[k] = dict(w, agree=v["agree"], borrowed=recs[j]["t"]); break
+        if not _consistent(cand):
+            for k in ("holding", "sold", "bought"):
+                d = _try_dot(cand, k)
+                if d: cand[k] = d; break
+        if _consistent(cand): r.update(cand)
         r["consistent"] = _consistent(r)
     return recs
 
-def _stable(recs, i, n=2):
-    """A frame counts when its own four reads satisfy the panel identity and every value had 3+ agreeing OCR variants,
-    or when the same readings repeat on the next sample."""
-    r = recs[i]
-    if not r.get("consistent"): return False
-    if all(r[k]["agree"] >= 3 for k in LABELS): return True
-    seg = recs[i:i + n]
-    return len(seg) == n and all(s.get("consistent") for s in seg) and all(s[k]["text"] == r[k]["text"] for s in seg for k in LABELS)
+def _same(a, b, keys):
+    return a.get("consistent") and b.get("consistent") and all(a[k]["text"] == b[k]["text"] for k in keys)
 
 def events(recs):
-    """Trade events with the frame time each number was read at."""
+    """Trade events. A value counts only when the frame satisfies the panel identity and the same reading holds on the next sample."""
     recs = fix_dots(recs); ev = {}
-    good = [i for i in range(len(recs)) if _stable(recs, i)]
-    if not good: return ev, recs
-    def pick(r, k): return {"t": r["t"], "text": r[k]["text"], "value": r[k]["value"], "lab": r["lab"], "box": r["box"]}
-    first = recs[good[0]]
+    st = [i for i in range(len(recs) - 1) if _same(recs[i], recs[i + 1], LABELS)]
+    if not st: return ev, recs
+    def pick(r, k): return {"t": r["t"], "text": r[k]["text"], "value": r[k]["value"], "lab": r["lab"], "box": r["box"],
+                            "t2": recs[recs.index(r) + 1]["t"], "dot_inserted": bool(r[k].get("dot_inserted"))}
+    first = recs[st[0]]
     if first["bought"]["value"] > 0: ev["buy"] = pick(first, "bought")
-    pre = [i for i in good if recs[i]["sold"]["value"] == 0]
-    post = [i for i in good if recs[i]["sold"]["value"] > 0]
+    pre = [i for i in st if recs[i]["sold"]["value"] == 0]
     if pre:
         ev["first_pnl"] = pick(recs[pre[0]], "pnl")
         ev["peak"] = pick(recs[max(pre, key=lambda i: recs[i]["pnl"]["value"])], "pnl")
         ev["trough"] = pick(recs[min(pre, key=lambda i: recs[i]["pnl"]["value"])], "pnl")
-    if post and (not pre or post[-1] > pre[-1]):
-        post = [i for i in post if not pre or i > pre[-1]]
-        final_sold = Counter(recs[i]["sold"]["text"] for i in post).most_common(1)[0][0]   # skip partial fills
-        i = next(i for i in post if recs[i]["sold"]["text"] == final_sold); r = recs[i]
+    after = pre[-1] if pre else -1
+    sold_reads = [recs[i]["sold"]["text"] for i in st if i > after and recs[i]["sold"]["value"] > 0]
+    if sold_reads:
+        final_sold = Counter(sold_reads).most_common(1)[0][0]      # skips partial fills
+        i = next(i for i in st if i > after and recs[i]["sold"]["text"] == final_sold); r = recs[i]
         ev["sell"] = pick(r, "sold"); ev["pnl"] = pick(r, "pnl"); ev["holding"] = pick(r, "holding")
+        if ev.get("buy") and r["bought"]["text"] != ev["buy"]["text"]: ev["bought_at_sell"] = pick(r, "bought")
     return ev, recs
 
 def coin_name(path, P, t):

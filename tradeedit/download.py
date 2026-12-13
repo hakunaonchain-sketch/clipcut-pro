@@ -1,4 +1,4 @@
-import inspect, re, sys
+import inspect, os, re, sys
 from pathlib import Path
 
 import requests
@@ -79,7 +79,7 @@ def _ok(dest):
         return False
     return True
 
-def fetch(url, outdir):
+def fetch(url, outdir, section=None):
     """Download a link to outdir/source.mp4. Google Drive links via gdown (Python API), then a direct Drive fallback. Everything else via yt-dlp."""
     import subprocess
     outdir = Path(outdir)
@@ -115,8 +115,13 @@ def fetch(url, outdir):
             f.unlink(missing_ok=True)
         cmd = [sys.executable, "-m", "yt_dlp", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
                "--no-playlist", "--max-filesize", "3G", "-o", str(outdir / "source.%(ext)s")]
+        if section:
+            a, b = section
+            cmd += ["--download-sections", f"*{a:.2f}-{b:.2f}" if b else f"*{a:.2f}-inf"]
         if pc:
             cmd += ["--extractor-args", f"youtube:player_client={pc}"]
+        if yt and os.environ.get("YT_COOKIES"):   # optional GitHub secret: cookies.txt text, for when YouTube bot-checks GitHub servers
+            ck = outdir / "cookies.txt"; ck.write_text(os.environ["YT_COOKIES"]); cmd += ["--cookies", str(ck)]
         p = subprocess.run(cmd + [url], capture_output=True, text=True)
         if p.returncode == 0 and any(outdir.glob("source.*")):
             break

@@ -1,10 +1,10 @@
-"""Persistent bot data (owner id, clip log, analytics, weight proposals, approved weights). One JSON document, Fernet-encrypted with the STORE_KEY
-secret, kept on the repo's `data` branch (the workflow checks it out to STORE_DIR and commits it back). The repo is public, so nothing is stored in clear."""
+"""Persistent bot data (owner id, pending number confirmation, edit log). One JSON document, Fernet-encrypted with STORE_KEY, kept on the
+repo's data branch (the repo is public, so nothing is stored in clear)."""
 import json, os
 from pathlib import Path
 
 def _path(): return Path(os.environ.get("STORE_DIR", "store")) / "store.json.enc"
-EMPTY = {"owner_id": None, "clips": [], "analytics": [], "proposals": [], "weights_active": None}
+EMPTY = {"owner_id": None, "pending": None, "log": []}
 
 def _fernet():
     key = os.environ.get("STORE_KEY")

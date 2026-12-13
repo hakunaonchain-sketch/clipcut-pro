@@ -2,7 +2,7 @@
 out-test/
 __pycache__/
 *.mp4
-fonts/*.ttf
+selftest-work/
 .gemini_key
 .env
 *.key
