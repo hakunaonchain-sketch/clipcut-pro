@@ -32,4 +32,4 @@ def run(out, pl, recs, work):
                           "is cut off/unreadable, frames are black/corrupt, or the footage is not landscape.", sp)
     if vis is not None: checks["visual check (vision model)"] = bool(vis.get("ok", True))
     return {"pass": all(checks.values()), "checks": checks, "lufs": L, "duration": float(j["format"]["duration"]), "contact": sp,
-            "untraced": untraced, "visual_notes": (vis or {}).get("problems", "") if vis else "no vision key: contact sheet checked automatically only"}
+            "untraced": untraced, "visual_notes": (vis or {}).get("problems", "") if vis else ("vision check unavailable (" + (ocr.GEM_ERRORS[-1] if ocr.GEM_ERRORS else "no reply") + "): contact sheet checked automatically only")}

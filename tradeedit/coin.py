@@ -69,6 +69,7 @@ def detect(path, P, ts, work, words=None):
     if v and (v == o or v == s): return v, "vision + " + ("screen OCR" if v == o else "spoken")
     if o and o == s: return o, "screen OCR + spoken"
     if v and conf >= 0.7: return v, "vision"
-    if o: return o, "screen OCR"
+    if o and re.fullmatch(r"[A-Z0-9 .]+", o): return o, "screen OCR"
+    # an OCR-only name with odd symbols (e.g. 'P # NP' for P≠NP) is not trusted: fall through, and ask if nothing else has it
     if s: return s, "spoken"
     return None, "not readable on screen and not said"

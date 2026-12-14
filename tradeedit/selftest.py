@@ -32,11 +32,14 @@ def main():
                 else: log.append({"error": kw.get("err"), "trade": kw.get("trade")}); print(log[-1], flush=True)
             _, secs = auto.run(url, work, o, emit)
             if (work / "scan_recs.json").exists(): shutil.copy(work / "scan_recs.json", out)
-            log.append({"total_s": time.time() - t0}); (out / "result.json").write_text(json.dumps(log, indent=1, default=str)); return
+            from . import ocr as _o
+            log.append({"total_s": time.time() - t0, "gemini_errors": sorted(set(_o.GEM_ERRORS))[:10]}); (out / "result.json").write_text(json.dumps(log, indent=1, default=str)); return
     if "from" in o and not re.search(r"drive\.google", url): src = download.fetch(url, work, section=(o.pop("from"), o.pop("to", None)))
     else: src = download.fetch(url, work)
     r = pipeline.run(src, work / "out", o, overrides=ov)
     r.pop("plan", None)
+    from . import ocr as _o
+    r["gemini_errors"] = sorted(set(_o.GEM_ERRORS))[:10]
     for k in ("path", "crop"):
         if r.get(k): shutil.copy(r[k], out)
     if r.get("qc"): shutil.copy(r["qc"]["contact"], out)
