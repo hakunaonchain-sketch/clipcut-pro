@@ -238,7 +238,7 @@ def crop_image(path, lab, val, t, dest):
     c = f[max(0, y0 - 10):y1 + 10, max(0, x0 - 10):x1 + 10]; c = cv2.resize(c, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
     cv2.imwrite(str(dest), c); return dest
 
-GEM_MODELS = os.environ.get("GEMINI_VISION_MODEL", "gemini-2.5-flash,gemini-3.5-flash,gemini-2.5-flash-lite").split(",")
+GEM_MODELS = os.environ.get("GEMINI_VISION_MODEL", "gemini-3.5-flash,gemini-flash-latest,gemini-flash-lite-latest").split(",")
 GEM_ERRORS = []
 def gemini_json(prompt, img_path=None, _retry=False):
     key = os.environ.get("GEMINI_API_KEY")
