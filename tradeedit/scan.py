@@ -33,6 +33,13 @@ def _frame(seg_url):
     return np.frombuffer(r.stdout, np.uint8).reshape(1080, 1920, 3).copy()
 
 _SEGS = None
+_GEOMS = []
+
+def _match(f):
+    for G in _GEOMS:
+        x0, y0, x1, y1 = G["lab"]; g = cv2.cvtColor(f[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        if g.shape == G["tmpl"].shape and cv2.matchTemplate(g, G["tmpl"], cv2.TM_CCOEFF_NORMED).max() > 0.6: return G
+    return None
 BIG = re.compile(r"\d{4,}")
 
 def _read(f, P, t):
@@ -62,7 +69,7 @@ def _seg_frames(seg_url, t0, every=2.0):
     os.unlink(p); n = len(r.stdout) // (1920 * 1080 * 3)
     return [(t0 + i * every, np.frombuffer(r.stdout[i * 1920 * 1080 * 3:(i + 1) * 1920 * 1080 * 3], np.uint8).reshape(1080, 1920, 3).copy()) for i in range(n)]
 
-def dense(a, b, every=2.0, max_span=180):
+def dense(a, b, every=2.0, max_span=90):
     """Re-read the panel every ~2 s between two coarse frames a < b (the last flat and the first open one)."""
     if not _SEGS: return []
     a = max(a, b - max_span); picks = [(t, u) for t, u in _SEGS if a - 10 < t <= b]
@@ -71,7 +78,7 @@ def dense(a, b, every=2.0, max_span=180):
         for fl in ex.map(lambda s: _seg_frames(s[1], s[0], every), picks): frames += fl
     frames = [x for x in frames if a <= x[0] <= b]
     def job(x):
-        t, f = x; P = ocr.locate(f)
+        t, f = x; P = _match(f)
         return _read(f, P, t) if P else {"t": t, "visible": False}
     with ThreadPoolExecutor(max_workers=max(4, (os.cpu_count() or 4) * 2)) as ex: recs = list(ex.map(job, frames))
     return sanity(ocr.fix_dots(sorted(recs, key=lambda r: r["t"])))
@@ -82,7 +89,7 @@ def scan_vod(url, every_s=20, log=print):
     step = max(1, int(round(every_s / max(1e-6, (segs[1][0] - segs[0][0]) if len(segs) > 1 else 10))))
     picks = segs[::step]
     log(f"Scanning {segs[-1][0] / 60:.0f} min of video: {len(picks)} frames, one every {every_s} s")
-    geoms = []
+    geoms = _GEOMS; geoms.clear()
     def job(ts):
         t, u = ts; f = _frame(u)
         if f is None: return {"t": t, "visible": False}
