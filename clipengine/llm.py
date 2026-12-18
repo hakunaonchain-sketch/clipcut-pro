@@ -75,8 +75,22 @@ def _call_groq_single(
     user_prompt: str,
     temperature: float,
     timeout: int,
+    *,
+    use_json_mode: bool = True,
+    allow_short_wait: bool = True,
 ) -> tuple[Optional[dict], Optional[str], bool]:
     """Return (parsed_dict, error_msg, should_fallback)."""
+    body: dict = {
+        "model": model,
+        "temperature": temperature,
+        "max_completion_tokens": 4096,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    if use_json_mode:
+        body["response_format"] = {"type": "json_object"}
     try:
         resp = requests.post(
             "https://api.groq.com/openai/v1/chat/completions",
@@ -84,15 +98,7 @@ def _call_groq_single(
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
             },
-            json={
-                "model": model,
-                "temperature": temperature,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-            },
+            json=body,
             timeout=timeout,
         )
     except requests.RequestException as exc:
@@ -100,8 +106,34 @@ def _call_groq_single(
 
     if resp.status_code == 429:
         cooldown = _parse_retry_seconds(resp)
+        is_daily = "per day" in (resp.text or "").lower() or "tpd" in (resp.text or "").lower()
+        # Short per-minute (ITPM/RPM) limit: sleep briefly and retry once on the same model
+        if allow_short_wait and not is_daily and cooldown <= 65.0:
+            time.sleep(min(cooldown + 1.0, 65.0))
+            return _call_groq_single(
+                api_key,
+                model,
+                system_prompt,
+                user_prompt,
+                temperature,
+                timeout,
+                use_json_mode=use_json_mode,
+                allow_short_wait=False,
+            )
         _COOLDOWN_UNTIL[f"groq:{model}"] = time.monotonic() + cooldown
         return None, f"Groq HTTP 429 ({model}): {resp.text[:220]}", True
+
+    if resp.status_code == 400 and "json_validate_failed" in (resp.text or "").lower() and use_json_mode:
+        return _call_groq_single(
+            api_key,
+            model,
+            system_prompt,
+            user_prompt,
+            temperature,
+            timeout,
+            use_json_mode=False,
+            allow_short_wait=allow_short_wait,
+        )
 
     if resp.status_code == 413:
         return None, f"Groq HTTP 413 ({model}): {resp.text[:220]}", True
@@ -123,7 +155,15 @@ def _call_groq_single(
         payload = resp.json()
         choices = payload.get("choices") or []
         content = ((choices[0].get("message") or {}).get("content") if choices else "{}") or "{}"
-        parsed = json.loads(_strip_json_fences(content))
+        cleaned = _strip_json_fences(content)
+        try:
+            parsed = json.loads(cleaned)
+        except json.JSONDecodeError:
+            first, last = cleaned.find("{"), cleaned.rfind("}")
+            if first != -1 and last > first:
+                parsed = json.loads(cleaned[first : last + 1])
+            else:
+                raise
         if isinstance(parsed, dict):
             return parsed, None, False
         return None, f"Groq ({model}) returned non-object JSON", True

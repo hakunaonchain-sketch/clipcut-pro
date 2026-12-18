@@ -329,7 +329,7 @@ def detect_moments(
 
     # Respect Groq's 7,000 ITPM limit on smaller/fallback models by capping each
     # prompt chunk to ~11,000 transcript characters (~3,200 tokens + ~800 system tokens).
-    max_chunk_chars = 11000
+    max_chunk_chars = 9000
     chunks: List[List[Segment]] = []
     idx = 0
     while idx < len(segs):
