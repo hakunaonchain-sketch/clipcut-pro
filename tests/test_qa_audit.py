@@ -512,5 +512,35 @@ class TestQARegressions(unittest.TestCase):
                     self.assertTrue(any(p == "gemini" for p, _ in calls))
 
 
+
+    def test_llm_retries_gemini_503_spike_and_succeeds(self):
+        from clipengine import llm
+
+        llm.reset_cooldowns()
+        attempts = {"gemini": 0}
+
+        class _FakeResp:
+            def __init__(self, status_code, body):
+                self.status_code = status_code
+                self.text = body if isinstance(body, str) else json.dumps(body)
+                self.headers = {}
+
+            def json(self):
+                return json.loads(self.text)
+
+        def fake_post(url, **kwargs):
+            attempts["gemini"] += 1
+            if attempts["gemini"] <= 2:
+                return _FakeResp(503, '{"error":{"code":503,"message":"Spikes in demand are usually temporary."}}')
+            return _FakeResp(200, {"candidates": [{"content": {"parts": [{"text": '{"ok": true, "recovered": true}'}]}}]})
+
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": "gem_test"}, clear=False):
+            with mock.patch("clipengine.llm.time.sleep", return_value=None):
+                with mock.patch("clipengine.llm.requests.post", side_effect=fake_post):
+                    out = llm.call_llm_json("sys", "usr")
+                    self.assertTrue(out.get("recovered"))
+                    self.assertEqual(attempts["gemini"], 3)
+
+
 if __name__ == "__main__":
     unittest.main()

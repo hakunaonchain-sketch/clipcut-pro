@@ -357,9 +357,17 @@ def detect_moments(
         sys_p, usr_p = _build_detection_prompts(chunks[0], title=title, channel=channel, max_candidates=max_moments)
         raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
     else:
+        chunk_errors: List[Exception] = []
+        succeeded_chunks = 0
         for chunk in chunks:
             sys_p, usr_p = _build_detection_prompts(chunk, title=title, channel=channel, max_candidates=5)
-            raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
+            try:
+                raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
+                succeeded_chunks += 1
+            except Exception as exc:
+                chunk_errors.append(exc)
+        if succeeded_chunks == 0 and chunk_errors:
+            raise chunk_errors[-1]
 
     validated: List[Moment] = []
     for cand in raw_candidates:
