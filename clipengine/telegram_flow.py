@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -137,7 +139,47 @@ class ClipEngineTelegramController:
         self.queue = ClipJobQueue(self.db_path, max_workers=max_workers)
         self.monitor = SourceMonitor(self.db_path)
         self.settings = DigestSettingsStore(self.db_path)
+        self._bg_lock = threading.Lock()
+        self._bg_running: set[str] = set()
+        self._bg_futures: List[Future] = []
+        self._bg_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="clipbg")
         self.queue.start_workers(self._process_clip_job, on_error=self._on_job_error)
+
+    def _submit_background_task(self, task_key: str, chat_id: int, ack_text: str, fn) -> bool:
+        with self._bg_lock:
+            if task_key in self._bg_running:
+                self.tg.send_message(
+                    chat_id,
+                    f"A {task_key} run is already in progress in the background. I'll send results when it finishes.",
+                )
+                return False
+            self._bg_running.add(task_key)
+        self.tg.send_message(chat_id, ack_text)
+
+        def _runner() -> None:
+            try:
+                fn()
+            except Exception as exc:
+                self.tg.send_message(chat_id, f"Background {task_key} failed: {str(exc)[:300]}")
+            finally:
+                with self._bg_lock:
+                    self._bg_running.discard(task_key)
+
+        fut = self._bg_executor.submit(_runner)
+        with self._bg_lock:
+            self._bg_futures = [f for f in self._bg_futures if not f.done()]
+            self._bg_futures.append(fut)
+        return True
+
+    def wait_for_background_tasks(self, timeout_s: float = 15.0) -> None:
+        with self._bg_lock:
+            futs = list(self._bg_futures)
+        for f in futs:
+            f.result(timeout=timeout_s)
+
+    def shutdown(self, wait: bool = True) -> None:
+        self.queue.stop_workers(wait=wait)
+        self._bg_executor.shutdown(wait=wait)
 
     def _on_job_error(self, job: ClipJob, exc: Exception) -> None:
         self.tg.send_message(job.chat_id, f"Clip job {job.job_id} failed: {str(exc)[:300]}")
@@ -318,30 +360,43 @@ class ClipEngineTelegramController:
             return True
 
         if cmd == "/checksources":
-            found = self.monitor.check_sources(max_alerts_per_run=8)
-            if not found:
-                self.tg.send_message(chat_id, "Checked monitored sources: no new long-form videos found.")
-                return True
-            self.tg.send_message(chat_id, f"Found {len(found)} new long-form video(s) (nothing auto-downloaded):")
-            for v in found:
-                kb = {"inline_keyboard": [[{"text": "Queue for Clipping", "callback_data": f"ce:qvid:{v.video_id}"}]]}
-                self.tg.send_message(
-                    chat_id,
-                    f"[{v.suitability_score:.1f}] {v.channel_name} ({v.niche})\n{v.title}\n{v.url}",
-                    reply_markup=kb,
-                )
+            def _do_check() -> None:
+                found = self.monitor.check_sources(max_alerts_per_run=8)
+                if not found:
+                    self.tg.send_message(chat_id, "Checked monitored sources: no new long-form videos found.")
+                    return
+                self.tg.send_message(chat_id, f"Found {len(found)} new long-form video(s) (nothing auto-downloaded):")
+                for v in found:
+                    kb = {"inline_keyboard": [[{"text": "Queue for Clipping", "callback_data": f"ce:qvid:{v.video_id}"}]]}
+                    self.tg.send_message(
+                        chat_id,
+                        f"[{v.suitability_score:.1f}] {v.channel_name} ({v.niche})\n{v.title}\n{v.url}",
+                        reply_markup=kb,
+                    )
+
+            self._submit_background_task(
+                "checksources",
+                chat_id,
+                "Checking monitored YouTube sources in the background... I'll reply as soon as it finishes.",
+                _do_check,
+            )
             return True
 
         if cmd == "/digest":
             cfg = self.settings.get_all()
-            self.tg.send_message(
+            def _do_digest() -> None:
+                _, msgs = run_daily_digest(self.db_path, force=True)
+                for msg in msgs:
+                    self.tg.send_message(chat_id, msg)
+
+            self._submit_background_task(
+                "digest",
                 chat_id,
-                f"Running daily digest (limit={cfg['daily_recommendation_limit']}, "
-                f"freq={cfg['monitor_frequency_hours']}h, max_videos={cfg['max_videos_per_digest']})...",
+                f"Started daily digest in the background (limit={cfg['daily_recommendation_limit']}, "
+                f"freq={cfg['monitor_frequency_hours']}h, max_videos={cfg['max_videos_per_digest']})... "
+                "You can keep sending commands while it runs.",
+                _do_digest,
             )
-            _, msgs = run_daily_digest(self.db_path)
-            for msg in msgs:
-                self.tg.send_message(chat_id, msg)
             return True
 
         if cmd == "/setdigest":

@@ -73,7 +73,7 @@ def _call_groq_katsu(
     moment: Moment,
     speaker: str,
     source_channel: str,
-    model: str = "llama-3.3-70b-versatile",
+    model: str = "",
 ) -> tuple[str, str]:
     api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
     if not api_key:
@@ -98,7 +98,7 @@ def _call_groq_katsu(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
-            "model": model,
+            "model": model or os.environ.get("GROQ_LLM_MODEL", "openai/gpt-oss-120b"),
             "temperature": 0.25,
             "response_format": {"type": "json_object"},
             "messages": [

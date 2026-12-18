@@ -376,5 +376,91 @@ class TestQARegressions(unittest.TestCase):
                 self.assertEqual(str(_db_path()), custom)
 
 
+    # Remaining Issue 1: Fernet encryption/decryption round-trip for clipengine.sqlite
+    def test_sqlite_fernet_encryption_roundtrip(self) -> None:
+        from cryptography.fernet import Fernet
+        from clipengine.db_crypto import decrypt_db, encrypt_db
+
+        key = Fernet.generate_key().decode("utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            db = tdir / "clipengine.sqlite"
+            q = ClipJobQueue(db, work_root=tdir / "w")
+            j = q.enqueue(12345, "https://youtu.be/dQw4w9WgXcQ")
+
+            enc = encrypt_db(db, key=key, remove_plain=True)
+            self.assertIsNotNone(enc)
+            self.assertTrue(enc.exists())
+            self.assertFalse(db.exists(), "Plain SQLite must be removed when remove_plain=True")
+            raw_enc = enc.read_bytes()
+            self.assertNotIn(b"SQLite format 3", raw_enc)
+            self.assertNotIn(b"dQw4w9WgXcQ", raw_enc)
+
+            restored = decrypt_db(enc, db_path=db, key=key)
+            self.assertEqual(restored, db)
+            q2 = ClipJobQueue(db, work_root=tdir / "w")
+            loaded = q2.get_job(j.job_id)
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded.chat_id, 12345)
+            self.assertEqual(loaded.source, "https://youtu.be/dQw4w9WgXcQ")
+
+    # Remaining Issue 2: Non-blocking /digest & /checksources + duplicate-run protection
+    def test_async_digest_and_checksources_with_duplicate_guard(self) -> None:
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            db = tdir / "async.sqlite"
+            ftg = FakeTelegram()
+            ctrl = ClipEngineTelegramController(ftg, db_path=db, max_workers=1)
+            started = threading.Event()
+            release = threading.Event()
+
+            def slow_digest(*args, **kwargs):
+                started.set()
+                release.wait(timeout=5.0)
+                return [], ["Digest finished async."]
+
+            try:
+                with mock.patch("clipengine.telegram_flow.run_daily_digest", side_effect=slow_digest):
+                    ctrl.handle_message({"chat": {"id": 555}, "text": "/digest"})
+                    self.assertTrue(started.wait(timeout=3.0), "/digest should run in background thread")
+                    self.assertTrue(any("Started daily digest in the background" in m[1] for m in ftg.messages))
+                    ctrl.handle_message({"chat": {"id": 555}, "text": "/digest"})
+                    self.assertIn("already in progress", ftg.messages[-1][1])
+                    release.set()
+                    ctrl.wait_for_background_tasks(timeout_s=5.0)
+                    self.assertTrue(any("Digest finished async." in m[1] for m in ftg.messages))
+            finally:
+                release.set()
+                ctrl.shutdown(wait=True)
+
+    # Remaining Issue 3: Dynamic monitor_frequency_hours gating
+    def test_dynamic_monitor_frequency_hours_gating(self) -> None:
+        import time as _time
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "freq.sqlite"
+            store = DigestSettingsStore(db)
+            store.set_setting("monitor_frequency_hours", 12)
+            due0, _ = store.should_run_digest()
+            self.assertTrue(due0, "First-ever run should always be due")
+
+            now = _time.time()
+            store.set_last_digest_run_at(now - 3600 * 4)
+            due1, rem1 = store.should_run_digest(now=now)
+            self.assertFalse(due1)
+            self.assertGreater(rem1, 7.0)
+
+            recs, msgs = run_daily_digest(db, feed_fetcher=lambda cid: "<feed xmlns='http://www.w3.org/2005/Atom'/>", force=False)
+            self.assertEqual((recs, msgs), ([], []))
+
+            recs2, msgs2 = run_daily_digest(db, feed_fetcher=lambda cid: "<feed xmlns='http://www.w3.org/2005/Atom'/>", force=True)
+            self.assertGreaterEqual(len(msgs2), 1)
+
+            store.set_last_digest_run_at(now - 3600 * 12)
+            due2, rem2 = store.should_run_digest(now=now)
+            self.assertTrue(due2)
+            self.assertEqual(rem2, 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

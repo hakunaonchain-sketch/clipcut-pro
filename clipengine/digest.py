@@ -105,6 +105,44 @@ class DigestSettingsStore:
             conn.commit()
         return self.get_all()
 
+    def get_last_digest_run_at(self) -> float:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'last_digest_run_at'").fetchone()
+            if not row:
+                return 0.0
+            try:
+                return float(row["value"])
+            except ValueError:
+                return 0.0
+
+    def set_last_digest_run_at(self, ts: Optional[float] = None) -> float:
+        val = float(time.time() if ts is None else ts)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO settings (key, value, updated_at) VALUES ('last_digest_run_at', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (f"{val:.3f}", val),
+            )
+            conn.commit()
+        return val
+
+    def should_run_digest(self, now: Optional[float] = None, grace_seconds: float = 300.0) -> tuple[bool, float]:
+        """Return (is_due, remaining_hours) honoring monitor_frequency_hours."""
+        cfg = self.get_all()
+        freq_h = max(1, int(cfg.get("monitor_frequency_hours", 24)))
+        last_ts = self.get_last_digest_run_at()
+        if last_ts <= 0:
+            return True, 0.0
+        cur = float(time.time() if now is None else now)
+        elapsed_s = max(0.0, cur - last_ts)
+        required_s = max(0.0, freq_h * 3600.0 - grace_seconds)
+        if elapsed_s >= required_s:
+            return True, 0.0
+        remaining_h = round((freq_h * 3600.0 - elapsed_s) / 3600.0, 2)
+        return False, remaining_h
+
 
 def _default_analyze_video(video: DiscoveredVideo) -> List[Moment]:
     with tempfile.TemporaryDirectory(prefix="digest-") as tmp:
@@ -162,8 +200,15 @@ def run_daily_digest(
     feed_fetcher: Optional[Callable[[str], str]] = None,
     video_analyzer: Optional[Callable[[DiscoveredVideo], List[Moment]]] = None,
     headline_style: str = "yonann",
+    force: bool = True,
 ) -> tuple[List[DigestRecommendation], List[str]]:
-    settings = DigestSettingsStore(db_path).get_all()
+    store = DigestSettingsStore(db_path)
+    if not force:
+        due, rem_h = store.should_run_digest()
+        if not due:
+            print(f"Skipping scheduled digest: {rem_h:.2f}h remaining until next scheduled run.")
+            return [], []
+    settings = store.get_all()
     rec_limit = settings["daily_recommendation_limit"]
     max_videos = settings["max_videos_per_digest"]
 
@@ -197,19 +242,25 @@ def run_daily_digest(
 
     all_recs.sort(key=lambda r: r.moment.editorial_score, reverse=True)
     top_recs = all_recs[:rec_limit]
+    store.set_last_digest_run_at()
     messages = format_digest_messages(top_recs)
     return top_recs, messages
 
 
-def main() -> None:
+def main(argv: Optional[List[str]] = None) -> None:
+    import sys
     from tradeedit import tg
 
+    args = list(sys.argv[1:] if argv is None else argv)
+    force = ("--force" in args) or (os.environ.get("FORCE_DIGEST", "0").strip() == "1")
     db_path = os.environ.get("CLIPENGINE_DB", "store/clipengine.sqlite")
     chat_id = (os.environ.get("ALLOWED_USER_ID") or "").strip()
     style = (os.environ.get("HEADLINE_STYLE") or "yonann").strip().lower()
     if style not in ("yonann", "katsuxbt", "hybrid"):
         style = "yonann"
-    recs, messages = run_daily_digest(db_path, headline_style=style)
+    recs, messages = run_daily_digest(db_path, headline_style=style, force=force)
+    if not messages:
+        return
     print(f"Daily digest produced {len(recs)} recommendation(s) across {len(messages)} message(s).")
     if chat_id and os.environ.get("TELEGRAM_BOT_TOKEN"):
         for msg in messages:

@@ -25,6 +25,7 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       ALLOWED_USER_ID: ${{ secrets.ALLOWED_USER_ID }}
       YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+      STORE_KEY: ${{ secrets.STORE_KEY }}
       CLIPENGINE_DB: ${{ github.workspace }}/store/clipengine.sqlite
       MAX_ALERTS_PER_RUN: ${{ github.event.inputs.max_alerts || '10' }}
     steps:
@@ -35,21 +36,24 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
       - name: Install minimal dependencies
-        run: pip install -q requests
+        run: pip install -q requests cryptography
+      - name: Decrypt clipengine SQLite store (if present)
+        run: python3 -m clipengine.db_crypto decrypt store/clipengine.sqlite.enc
       - name: Check monitored YouTube channels (compliant Atom RSS)
         run: python3 -m clipengine.monitor
       - name: Persist SQLite state (data branch)
         if: always()
         run: |
+          [ -f store/clipengine.sqlite ] || exit 0
+          python3 -m clipengine.db_crypto encrypt store/clipengine.sqlite --remove-plain --require-key
           cd store
-          [ -f clipengine.sqlite ] || exit 0
-          python3 -c "import sqlite3; c=sqlite3.connect('clipengine.sqlite'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()" || true
-          rm -f clipengine.sqlite-wal clipengine.sqlite-shm
+          rm -f clipengine.sqlite clipengine.sqlite-wal clipengine.sqlite-shm
           if [ ! -d .git ] && [ ! -f .git ]; then
             git init -q -b data
             git remote add origin "$(git -C .. remote get-url origin)"
             git -C .. config --get http.https://github.com/.extraheader >/dev/null && git config http.https://github.com/.extraheader "$(git -C .. config --get http.https://github.com/.extraheader)" || true
           fi
-          git add clipengine.sqlite
+          git rm -f --ignore-unmatch clipengine.sqlite 2>/dev/null || true
+          git add clipengine.sqlite.enc
           git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "monitor state update" || exit 0
           git push -q origin HEAD:data || { git pull --rebase -q origin data && git push -q origin HEAD:data; }

@@ -65,6 +65,9 @@ jobs:
           fi
           wait $APT; wait $PIP
           tesseract --version | head -1
+      - name: Decrypt clipengine SQLite store (if present)
+        if: github.event.inputs.test_url == ''
+        run: python3 -m clipengine.db_crypto decrypt store/clipengine.sqlite.enc
       - name: Poll Telegram and make edits
         if: github.event.inputs.test_url == ''
         run: python -m tradeedit.bot poll
@@ -78,13 +81,14 @@ jobs:
       - name: Save encrypted store
         if: always() && github.event.inputs.test_url == ''
         run: |
-          cd store
-          if [ -f clipengine.sqlite ]; then
-            python3 -c "import sqlite3; c=sqlite3.connect('clipengine.sqlite'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()" || true
-            rm -f clipengine.sqlite-wal clipengine.sqlite-shm
+          if [ -f store/clipengine.sqlite ]; then
+            python3 -m clipengine.db_crypto encrypt store/clipengine.sqlite --remove-plain --require-key
           fi
-          [ -f store.json.enc ] || [ -f clipengine.sqlite ] || exit 0
+          cd store
+          rm -f clipengine.sqlite clipengine.sqlite-wal clipengine.sqlite-shm
+          [ -f store.json.enc ] || [ -f clipengine.sqlite.enc ] || exit 0
           if [ ! -d .git ] && [ ! -f .git ]; then git init -q -b data && git remote add origin "$(git -C .. remote get-url origin)"; git -C .. config --get http.https://github.com/.extraheader >/dev/null && git config http.https://github.com/.extraheader "$(git -C .. config --get http.https://github.com/.extraheader)"; fi
+          git rm -f --ignore-unmatch clipengine.sqlite 2>/dev/null || true
           git add -A && (git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "store update" || exit 0)
           git push -q origin HEAD:data
       - name: Hand over to the next poller

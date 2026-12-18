@@ -72,7 +72,7 @@ def _call_groq_yonann(
     moment: Moment,
     speaker: str,
     excerpts: List[str],
-    model: str = "llama-3.3-70b-versatile",
+    model: str = "",
 ) -> List[str]:
     api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
     if not api_key:
@@ -99,7 +99,7 @@ def _call_groq_yonann(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
-            "model": model,
+            "model": model or os.environ.get("GROQ_LLM_MODEL", "openai/gpt-oss-120b"),
             "temperature": 0.4,
             "response_format": {"type": "json_object"},
             "messages": [

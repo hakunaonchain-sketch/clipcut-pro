@@ -1,7 +1,7 @@
 name: clipengine-daily-digest
 on:
   schedule:
-    - cron: "0 6 * * *"   # 07:00 AM WAT daily (human-in-the-loop Telegram digest; zero auto-publish)
+    - cron: "0 */6 * * *" # Dynamic poll every 6h; honors monitor_frequency_hours stored in SQLite (zero auto-publish)
   workflow_dispatch:
     inputs:
       headline_style:
@@ -26,7 +26,9 @@ jobs:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
+      STORE_KEY: ${{ secrets.STORE_KEY }}
       CLIPENGINE_DB: ${{ github.workspace }}/store/clipengine.sqlite
+      FORCE_DIGEST: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
       HEADLINE_STYLE: ${{ github.event.inputs.headline_style || 'yonann' }}
     steps:
       - uses: actions/checkout@v4
@@ -39,20 +41,23 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
           pip install -q -r requirements.txt
+      - name: Decrypt clipengine SQLite store (if present)
+        run: python3 -m clipengine.db_crypto decrypt store/clipengine.sqlite.enc
       - name: Run Daily Clipping Digest (strictly human approval, zero auto-publish)
         run: python3 -m clipengine.digest
       - name: Persist SQLite state (data branch)
         if: always()
         run: |
+          [ -f store/clipengine.sqlite ] || exit 0
+          python3 -m clipengine.db_crypto encrypt store/clipengine.sqlite --remove-plain --require-key
           cd store
-          [ -f clipengine.sqlite ] || exit 0
-          python3 -c "import sqlite3; c=sqlite3.connect('clipengine.sqlite'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()" || true
-          rm -f clipengine.sqlite-wal clipengine.sqlite-shm
+          rm -f clipengine.sqlite clipengine.sqlite-wal clipengine.sqlite-shm
           if [ ! -d .git ] && [ ! -f .git ]; then
             git init -q -b data
             git remote add origin "$(git -C .. remote get-url origin)"
             git -C .. config --get http.https://github.com/.extraheader >/dev/null && git config http.https://github.com/.extraheader "$(git -C .. config --get http.https://github.com/.extraheader)" || true
           fi
-          git add clipengine.sqlite
+          git rm -f --ignore-unmatch clipengine.sqlite 2>/dev/null || true
+          git add clipengine.sqlite.enc
           git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "daily digest state update" || exit 0
           git push -q origin HEAD:data || { git pull --rebase -q origin data && git push -q origin HEAD:data; }

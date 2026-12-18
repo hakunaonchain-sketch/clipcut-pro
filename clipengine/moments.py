@@ -241,36 +241,55 @@ def validate_and_build_moment(
     )
 
 
-def _call_groq_json(system_prompt: str, user_prompt: str, model: str = "llama-3.3-70b-versatile") -> dict:
+DEFAULT_GROQ_LLM_MODELS = (
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+    "llama-3.3-70b-versatile",
+)
+
+
+def _call_groq_json(system_prompt: str, user_prompt: str, model: Optional[str] = None) -> dict:
     api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
     if not api_key:
         raise RuntimeError("GROQ_API_KEY is required for LLM moment detection.")
-    resp = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
-            "model": model,
-            "temperature": 0.1,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        },
-        timeout=120,
-    )
-    if resp.status_code >= 400:
-        raise RuntimeError(f"Groq LLM HTTP {resp.status_code}: {resp.text[:300]}")
-    payload = resp.json()
-    choices = payload.get("choices") or []
-    if not choices:
-        return {"moments": []}
-    content = (choices[0].get("message") or {}).get("content") or "{}"
-    try:
-        parsed = json.loads(content)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"Groq LLM returned invalid JSON: {exc}") from exc
-    return parsed if isinstance(parsed, dict) else {"moments": []}
+    env_model = (os.environ.get("GROQ_LLM_MODEL") or "").strip()
+    candidates = [m for m in (model, env_model, *DEFAULT_GROQ_LLM_MODELS) if m]
+    seen: set[str] = set()
+    ordered = [m for m in candidates if not (m in seen or seen.add(m))]
+
+    last_err: Optional[str] = None
+    for mdl in ordered:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": mdl,
+                "temperature": 0.1,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            },
+            timeout=120,
+        )
+        if resp.status_code in (400, 404) and ("model" in resp.text.lower() or "decommissioned" in resp.text.lower()):
+            last_err = f"Groq LLM HTTP {resp.status_code} ({mdl}): {resp.text[:200]}"
+            continue
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Groq LLM HTTP {resp.status_code}: {resp.text[:300]}")
+        payload = resp.json()
+        choices = payload.get("choices") or []
+        if not choices:
+            return {"moments": []}
+        content = (choices[0].get("message") or {}).get("content") or "{}"
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Groq LLM returned invalid JSON: {exc}") from exc
+        return parsed if isinstance(parsed, dict) else {"moments": []}
+    raise RuntimeError(last_err or "No supported Groq LLM model available.")
 
 
 def _build_detection_prompts(
