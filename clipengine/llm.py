@@ -1,0 +1,228 @@
+"""Shared resilient JSON LLM client for ClipCut Pro.
+
+Rotates automatically across Groq models on HTTP 429 (TPD/RPM rate limits),
+400/404 model deprecations, and 5xx transient errors, with in-process cooldowns
+so exhausted models are skipped immediately, and falls back to Google Gemini
+(via GEMINI_API_KEY) if all Groq models are rate-limited or unavailable.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from typing import Optional
+
+import requests
+
+DEFAULT_GROQ_MODELS: tuple[str, ...] = (
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+)
+
+DEFAULT_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+)
+
+# In-process model cooldown map: model_name -> monotonic timestamp when it may be retried
+_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
+def reset_cooldowns() -> None:
+    """Clear in-process rate-limit cooldowns (useful for tests)."""
+    _COOLDOWN_UNTIL.clear()
+
+
+def _parse_retry_seconds(resp: requests.Response) -> float:
+    hdr = resp.headers.get("retry-after")
+    if hdr:
+        try:
+            return max(5.0, min(float(hdr), 3600.0))
+        except ValueError:
+            pass
+    text = resp.text or ""
+    m = re.search(r"try again in\s+(?:(\d+)h)?(?:(\d+)m)?([\d.]+)s", text, re.I)
+    if m:
+        hours = int(m.group(1) or 0)
+        mins = int(m.group(2) or 0)
+        secs = float(m.group(3) or 0.0)
+        return max(5.0, min(hours * 3600 + mins * 60 + secs, 3600.0))
+    return 120.0
+
+
+def _strip_json_fences(raw: str) -> str:
+    s = (raw or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
+        s = re.sub(r"\s*```$", "", s)
+    return s.strip()
+
+
+def _ordered_models(preferred: Optional[str], env_var: str, defaults: tuple[str, ...]) -> list[str]:
+    env_val = (os.environ.get(env_var) or "").strip()
+    raw = [m.strip() for m in (preferred or "", env_val, *defaults) if m and m.strip()]
+    seen: set[str] = set()
+    return [m for m in raw if not (m in seen or seen.add(m))]
+
+
+def _call_groq_single(
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    timeout: int,
+) -> tuple[Optional[dict], Optional[str], bool]:
+    """Return (parsed_dict, error_msg, should_fallback)."""
+    try:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "temperature": temperature,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            },
+            timeout=timeout,
+        )
+    except requests.RequestException as exc:
+        return None, f"Groq network error ({model}): {exc}", True
+
+    if resp.status_code == 429:
+        cooldown = _parse_retry_seconds(resp)
+        _COOLDOWN_UNTIL[f"groq:{model}"] = time.monotonic() + cooldown
+        return None, f"Groq HTTP 429 ({model}): {resp.text[:220]}", True
+
+    if resp.status_code in (400, 404) and any(
+        k in resp.text.lower() for k in ("model", "decommissioned", "not found", "json_validate_failed")
+    ):
+        if "model" in resp.text.lower() or "decommissioned" in resp.text.lower():
+            _COOLDOWN_UNTIL[f"groq:{model}"] = time.monotonic() + 3600.0
+        return None, f"Groq HTTP {resp.status_code} ({model}): {resp.text[:220]}", True
+
+    if resp.status_code >= 500:
+        return None, f"Groq HTTP {resp.status_code} ({model}): {resp.text[:220]}", True
+
+    if resp.status_code >= 400:
+        return None, f"Groq HTTP {resp.status_code} ({model}): {resp.text[:260]}", False
+
+    try:
+        payload = resp.json()
+        choices = payload.get("choices") or []
+        content = ((choices[0].get("message") or {}).get("content") if choices else "{}") or "{}"
+        parsed = json.loads(_strip_json_fences(content))
+        if isinstance(parsed, dict):
+            return parsed, None, False
+        return None, f"Groq ({model}) returned non-object JSON", True
+    except Exception as exc:
+        return None, f"Groq ({model}) invalid JSON: {exc}", True
+
+
+def _call_gemini_single(
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    timeout: int,
+) -> tuple[Optional[dict], Optional[str], bool]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    try:
+        resp = requests.post(
+            url,
+            params={"key": api_key},
+            headers={"Content-Type": "application/json"},
+            json={
+                "system_instruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": {
+                    "temperature": temperature,
+                    "responseMimeType": "application/json",
+                },
+            },
+            timeout=timeout,
+        )
+    except requests.RequestException as exc:
+        return None, f"Gemini network error ({model}): {exc}", True
+
+    if resp.status_code == 429:
+        _COOLDOWN_UNTIL[f"gemini:{model}"] = time.monotonic() + _parse_retry_seconds(resp)
+        return None, f"Gemini HTTP 429 ({model}): {resp.text[:220]}", True
+
+    if resp.status_code in (400, 404) or resp.status_code >= 500:
+        return None, f"Gemini HTTP {resp.status_code} ({model}): {resp.text[:220]}", True
+
+    if resp.status_code >= 400:
+        return None, f"Gemini HTTP {resp.status_code} ({model}): {resp.text[:260]}", False
+
+    try:
+        data = resp.json()
+        cands = data.get("candidates") or []
+        parts = ((cands[0].get("content") or {}).get("parts") if cands else []) or []
+        raw_text = "".join(str(p.get("text") or "") for p in parts)
+        parsed = json.loads(_strip_json_fences(raw_text or "{}"))
+        if isinstance(parsed, dict):
+            return parsed, None, False
+        return None, f"Gemini ({model}) returned non-object JSON", True
+    except Exception as exc:
+        return None, f"Gemini ({model}) invalid JSON: {exc}", True
+
+
+def call_llm_json(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    model: Optional[str] = None,
+    temperature: float = 0.2,
+    timeout: int = 120,
+) -> dict:
+    """Call Groq models with automatic 429/error rotation, falling back to Gemini."""
+    groq_key = (os.environ.get("GROQ_API_KEY") or "").strip()
+    gemini_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not groq_key and not gemini_key:
+        raise RuntimeError("GROQ_API_KEY or GEMINI_API_KEY is required for LLM processing.")
+
+    now = time.monotonic()
+    errors: list[str] = []
+
+    if groq_key:
+        groq_models = _ordered_models(model, "GROQ_LLM_MODEL", DEFAULT_GROQ_MODELS)
+        # Try non-cooled-down models first, then any cooled-down ones only if nothing else works
+        ready = [m for m in groq_models if _COOLDOWN_UNTIL.get(f"groq:{m}", 0.0) <= now]
+        for mdl in ready:
+            parsed, err, should_fallback = _call_groq_single(
+                groq_key, mdl, system_prompt, user_prompt, temperature, timeout
+            )
+            if parsed is not None:
+                return parsed
+            if err:
+                errors.append(err)
+            if not should_fallback:
+                break
+
+    if gemini_key:
+        gemini_models = _ordered_models(None, "GEMINI_LLM_MODEL", DEFAULT_GEMINI_MODELS)
+        ready_g = [m for m in gemini_models if _COOLDOWN_UNTIL.get(f"gemini:{m}", 0.0) <= now]
+        for mdl in ready_g:
+            parsed, err, should_fallback = _call_gemini_single(
+                gemini_key, mdl, system_prompt, user_prompt, temperature, timeout
+            )
+            if parsed is not None:
+                return parsed
+            if err:
+                errors.append(err)
+            if not should_fallback:
+                break
+
+    summary = " | ".join(errors[-3:]) if errors else "All configured LLM providers are currently in rate-limit cooldown."
+    raise RuntimeError(f"All LLM models failed or hit rate limits: {summary}")

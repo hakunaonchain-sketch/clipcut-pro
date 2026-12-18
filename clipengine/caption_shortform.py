@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-import requests
+from clipengine.llm import call_llm_json
 
 from .caption_rules import clean_speaker_name, find_banned_cliches
 from .moments import Moment
@@ -168,8 +168,7 @@ def _fallback_shortform(moment: Moment, niche: str = "", source_channel: str = "
 
 
 def _call_groq_shortform(moment: Moment, niche: str, source_channel: str) -> Optional[dict]:
-    api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
-    if not api_key:
+    if not ((os.environ.get("GROQ_API_KEY") or "").strip() or (os.environ.get("GEMINI_API_KEY") or "").strip()):
         return None
     system = (
         "You create platform-native TikTok and YouTube Shorts copy for video clips.\n"
@@ -186,23 +185,10 @@ def _call_groq_shortform(moment: Moment, niche: str, source_channel: str) -> Opt
         f"Why interesting: {moment.why_interesting}\n"
         f"Transcript:\n{moment.verbatim_transcript}"
     )
-    resp = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
-            "model": "llama-3.3-70b-versatile",
-            "temperature": 0.35,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        },
-        timeout=60,
-    )
-    if resp.status_code >= 400:
+    try:
+        return call_llm_json(system, user, model=None, temperature=0.35, timeout=60)
+    except Exception:
         return None
-    return json.loads(resp.json()["choices"][0]["message"]["content"])
 
 
 def generate_shortform_copy(

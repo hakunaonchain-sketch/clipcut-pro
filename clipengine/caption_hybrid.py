@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
-import requests
+from clipengine.llm import call_llm_json
 
 from .caption_rules import (
     CaptionValidationError,
@@ -72,8 +72,7 @@ def _call_groq_hybrid(
     source_channel: str,
     model: str = "",
 ) -> tuple[str, str]:
-    api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
-    if not api_key:
+    if not ((os.environ.get("GROQ_API_KEY") or "").strip() or (os.environ.get("GEMINI_API_KEY") or "").strip()):
         return "", ""
     system = (
         "You write original, high-signal X clip captions in a crisp hybrid editorial format.\n"
@@ -89,23 +88,10 @@ def _call_groq_hybrid(
         f"Why interesting: {moment.why_interesting}\n"
         f"Verbatim transcript:\n{moment.verbatim_transcript}"
     )
-    resp = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
-            "model": model or os.environ.get("GROQ_LLM_MODEL", "openai/gpt-oss-120b"),
-            "temperature": 0.3,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        },
-        timeout=60,
-    )
-    if resp.status_code >= 400:
+    try:
+        data = call_llm_json(system, user, model=model or None, temperature=0.3, timeout=60)
+    except Exception:
         return "", ""
-    data = json.loads(resp.json()["choices"][0]["message"]["content"])
     return str(data.get("headline") or "").strip(), str(data.get("why_it_matters") or "").strip()
 
 

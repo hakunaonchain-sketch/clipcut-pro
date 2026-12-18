@@ -462,5 +462,55 @@ class TestQARegressions(unittest.TestCase):
             self.assertEqual(rem2, 0.0)
 
 
+
+    def test_llm_rotates_on_groq_429_and_falls_back_to_gemini(self):
+        from clipengine import llm
+
+        llm.reset_cooldowns()
+        calls = []
+
+        class _FakeResp:
+            def __init__(self, status_code, body, headers=None):
+                self.status_code = status_code
+                self.text = body if isinstance(body, str) else json.dumps(body)
+                self.headers = headers or {}
+
+            def json(self):
+                return json.loads(self.text)
+
+        def fake_post(url, **kwargs):
+            if "api.groq.com" in url:
+                mdl = kwargs["json"]["model"]
+                calls.append(("groq", mdl))
+                if mdl == "openai/gpt-oss-120b":
+                    return _FakeResp(429, '{"error":{"message":"Rate limit reached. Please try again in 48m58s."}}')
+                if mdl == "qwen/qwen3.8-27b":
+                    return _FakeResp(200, {"choices": [{"message": {"content": '{"ok": true, "via": "qwen"}'}}]})
+                return _FakeResp(429, '{"error":{"message":"Rate limit reached"}}')
+            calls.append(("gemini", url))
+            return _FakeResp(200, {"candidates": [{"content": {"parts": [{"text": '{"ok": true, "via": "gemini"}'}]}}]})
+
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test", "GEMINI_API_KEY": "gem_test"}, clear=False):
+            with mock.patch("clipengine.llm.requests.post", side_effect=fake_post):
+                out1 = llm.call_llm_json("sys", "usr")
+                self.assertEqual(out1.get("via"), "qwen")
+                self.assertEqual(calls, [("groq", "openai/gpt-oss-120b"), ("groq", "qwen/qwen3.8-27b")])
+
+                llm.reset_cooldowns()
+                calls.clear()
+
+                def all_groq_429(url, **kwargs):
+                    if "api.groq.com" in url:
+                        calls.append(("groq", kwargs["json"]["model"]))
+                        return _FakeResp(429, '{"error":{"message":"TPD exhausted"}}')
+                    calls.append(("gemini", url))
+                    return _FakeResp(200, {"candidates": [{"content": {"parts": [{"text": '{"ok": true, "via": "gemini"}'}]}}]})
+
+                with mock.patch("clipengine.llm.requests.post", side_effect=all_groq_429):
+                    out2 = llm.call_llm_json("sys", "usr")
+                    self.assertEqual(out2.get("via"), "gemini")
+                    self.assertTrue(any(p == "gemini" for p, _ in calls))
+
+
 if __name__ == "__main__":
     unittest.main()
