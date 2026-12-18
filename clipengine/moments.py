@@ -119,6 +119,8 @@ def validate_and_build_moment(
     min_composite_score: float = 7.0,
     default_speaker: str = "Speaker 1",
 ) -> Moment:
+    if not isinstance(candidate, dict):
+        raise MomentValidationError("Candidate must be a JSON object.")
     if not transcript.words or not transcript.segments:
         raise MomentValidationError("Transcript is empty.")
 
@@ -259,7 +261,16 @@ def _call_groq_json(system_prompt: str, user_prompt: str, model: str = "llama-3.
     )
     if resp.status_code >= 400:
         raise RuntimeError(f"Groq LLM HTTP {resp.status_code}: {resp.text[:300]}")
-    return json.loads(resp.json()["choices"][0]["message"]["content"])
+    payload = resp.json()
+    choices = payload.get("choices") or []
+    if not choices:
+        return {"moments": []}
+    content = (choices[0].get("message") or {}).get("content") or "{}"
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Groq LLM returned invalid JSON: {exc}") from exc
+    return parsed if isinstance(parsed, dict) else {"moments": []}
 
 
 def _build_detection_prompts(
@@ -334,18 +345,22 @@ def detect_moments(
     segs = transcript.segments
     raw_candidates: List[dict] = []
 
+    def _extract_moments_list(res_obj: object) -> List[dict]:
+        if not isinstance(res_obj, dict):
+            return []
+        items = res_obj.get("moments")
+        return items if isinstance(items, list) else []
+
     if len(segs) <= window_size:
         sys_p, usr_p = _build_detection_prompts(segs, title=title, channel=channel, max_candidates=max_moments)
-        res = caller(sys_p, usr_p)
-        raw_candidates.extend(res.get("moments") or [])
+        raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
     else:
         for start_idx in range(0, len(segs), stride):
             chunk = segs[start_idx : start_idx + window_size]
             if not chunk:
                 break
             sys_p, usr_p = _build_detection_prompts(chunk, title=title, channel=channel, max_candidates=5)
-            res = caller(sys_p, usr_p)
-            raw_candidates.extend(res.get("moments") or [])
+            raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
             if start_idx + window_size >= len(segs):
                 break
 

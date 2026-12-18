@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
@@ -63,10 +64,15 @@ class DigestSettingsStore:
             )
             conn.commit()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         conn = sqlite3.connect(str(self.db_path), timeout=30)
         conn.row_factory = sqlite3.Row
-        return conn
+        conn.execute("PRAGMA journal_mode=WAL;")
+        try:
+            yield conn
+        finally:
+            conn.close()
 
     def get_all(self) -> Dict[str, int]:
         out = dict(DEFAULT_SETTINGS)
@@ -200,7 +206,10 @@ def main() -> None:
 
     db_path = os.environ.get("CLIPENGINE_DB", "store/clipengine.sqlite")
     chat_id = (os.environ.get("ALLOWED_USER_ID") or "").strip()
-    recs, messages = run_daily_digest(db_path)
+    style = (os.environ.get("HEADLINE_STYLE") or "yonann").strip().lower()
+    if style not in ("yonann", "katsuxbt", "hybrid"):
+        style = "yonann"
+    recs, messages = run_daily_digest(db_path, headline_style=style)
     print(f"Daily digest produced {len(recs)} recommendation(s) across {len(messages)} message(s).")
     if chat_id and os.environ.get("TELEGRAM_BOT_TOKEN"):
         for msg in messages:

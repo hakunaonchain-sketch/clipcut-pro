@@ -18,6 +18,7 @@ import re
 import sqlite3
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,11 +48,11 @@ DEFAULT_NICHE_WEIGHTS: Dict[str, float] = {
 }
 
 LONGFORM_SIGNALS_RE = re.compile(
-    r"\b(?:podcast|interview|full episode|ep.?s*d+|conversation|q&a|deep dive|talks|confession|story)\b",
+    r"\b(?:podcast|interview|full episode|ep\.?\s*\d+|conversation|q&a|deep dive|talks|confession|story)\b",
     re.IGNORECASE,
 )
 
-SHORT_TITLE_RE = re.compile(r"(?:#shorts\b|\bshort\b)", re.IGNORECASE)
+SHORT_TITLE_RE = re.compile(r"(?:#shorts?\b|\(short\)|\[short\])", re.IGNORECASE)
 
 
 @dataclass
@@ -170,7 +171,7 @@ def score_video_suitability(
 
 
 def _parse_iso8601_duration(dur: str) -> Optional[int]:
-    m = re.match(r"^PT(?:(d+)H)?(?:(d+)M)?(?:(d+)S)?$", dur or "")
+    m = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", dur or "")
     if not m:
         return None
     h, mn, s = (int(x or 0) for x in m.groups())
@@ -215,11 +216,15 @@ class SourceMonitor:
         if seed_path and Path(seed_path).exists() and self.count_sources() == 0:
             self.load_seed(seed_path)
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         conn = sqlite3.connect(str(self.db_path), timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
-        return conn
+        try:
+            yield conn
+        finally:
+            conn.close()
 
     def _init_db(self) -> None:
         with self._connect() as conn:
@@ -473,6 +478,17 @@ def main() -> None:
     print(f"Checked {mon.count_sources()} source(s); found {len(found)} new long-form video(s).")
     for v in found:
         print(f"- [{v.suitability_score:.1f}] {v.channel_name}: {v.title} ({v.url})")
+    chat_id = (os.environ.get("ALLOWED_USER_ID") or "").strip()
+    if found and chat_id and os.environ.get("TELEGRAM_BOT_TOKEN"):
+        from tradeedit import tg
+        tg.send_message(int(chat_id), f"Source Monitor: found {len(found)} new long-form video(s) (nothing auto-downloaded):")
+        for v in found:
+            kb = {"inline_keyboard": [[{"text": "Queue for Clipping", "callback_data": f"ce:qvid:{v.video_id}"}]]}
+            tg.send_message(
+                int(chat_id),
+                f"[{v.suitability_score:.1f}] {v.channel_name} ({v.niche})\n{v.title}\n{v.url}",
+                reply_markup=kb,
+            )
 
 
 if __name__ == "__main__":

@@ -36,7 +36,9 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
       OMP_THREAD_LIMIT: "1"     # tesseract runs many small jobs in parallel; its own threading would thrash the runner
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
       STORE_DIR: ${{ github.workspace }}/store
+      CLIPENGINE_DB: ${{ github.workspace }}/store/clipengine.sqlite
       POLL_MINUTES: "330"
       HARD_MINUTES: "340"
     steps:
@@ -77,7 +79,11 @@ jobs:
         if: always() && github.event.inputs.test_url == ''
         run: |
           cd store
-          [ -f store.json.enc ] || exit 0
+          if [ -f clipengine.sqlite ]; then
+            python3 -c "import sqlite3; c=sqlite3.connect('clipengine.sqlite'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()" || true
+            rm -f clipengine.sqlite-wal clipengine.sqlite-shm
+          fi
+          [ -f store.json.enc ] || [ -f clipengine.sqlite ] || exit 0
           if [ ! -d .git ] && [ ! -f .git ]; then git init -q -b data && git remote add origin "$(git -C .. remote get-url origin)"; git -C .. config --get http.https://github.com/.extraheader >/dev/null && git config http.https://github.com/.extraheader "$(git -C .. config --get http.https://github.com/.extraheader)"; fi
           git add -A && (git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "store update" || exit 0)
           git push -q origin HEAD:data

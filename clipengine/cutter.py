@@ -104,8 +104,14 @@ def _target_16_9_resolution(src_w: int, src_h: int, max_height: int) -> Tuple[in
 
 
 def _escape_ffmpeg_filter_path(path: Path) -> str:
+    """Escape a filesystem path for FFmpeg two-level filtergraph option parsing (ass=filename=...)."""
     s = str(path.resolve())
-    return s.replace("\\", r"\\").replace(":", r"\:").replace("'", r"\'")
+    s = s.replace("\\", "\\\\")
+    s = s.replace(":", "\\:")
+    s = s.replace("'", "\\\\\\'")
+    for ch in ("[", "]", ",", ";"):
+        s = s.replace(ch, "\\" + ch)
+    return s
 
 
 def cut_clip(
@@ -127,17 +133,21 @@ def cut_clip(
     out.parent.mkdir(parents=True, exist_ok=True)
 
     info = media_info or probe_media(src)
-    if not info.has_video:
-        raise CutterError("Source has no video stream; audio-only podcasts require a video or canvas track.")
+    audio_only = not info.has_video
+    if audio_only and not info.has_audio:
+        raise CutterError("Source has neither video nor audio stream.")
 
     clip_start, clip_end = compute_safe_boundaries(moment, all_words, info.duration)
     clip_dur = round(clip_end - clip_start, 3)
 
     cap_h = max_height if max_height is not None else (720 if preview else 1080)
-    target_w, target_h = _target_16_9_resolution(info.width, info.height, max_height=cap_h)
+    if audio_only:
+        target_w, target_h = (1280, 720) if preview else (1920, 1080)
+    else:
+        target_w, target_h = _target_16_9_resolution(info.width, info.height, max_height=cap_h)
 
     vf_parts: List[str] = []
-    if (info.width, info.height) != (target_w, target_h):
+    if not audio_only and (info.width, info.height) != (target_w, target_h):
         vf_parts.append(
             f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease:flags=lanczos"
         )
@@ -160,19 +170,34 @@ def cut_clip(
         ass_path = out.with_suffix(".ass")
         generate_srt(clip_words, dest_path=srt_path, cues=custom_cues)
         generate_ass(clip_words, dest_path=ass_path, video_width=target_w, video_height=target_h, cues=custom_cues)
-        vf_parts.append(f"ass='{_escape_ffmpeg_filter_path(ass_path)}'")
+        vf_parts.append(f"ass=filename={_escape_ffmpeg_filter_path(ass_path)}")
 
     vf_expr = ",".join(vf_parts)
     preset = "ultrafast" if preview else "medium"
     crf = "28" if preview else "18"
     audio_bitrate = "128k" if preview else "192k"
 
-    cmd = [
-        "ffmpeg", "-y",
-        "-ss", f"{clip_start:.3f}",
-        "-i", str(src),
-        "-t", f"{clip_dur:.3f}",
-        "-vf", vf_expr,
+    if audio_only:
+        cmd = [
+            "ffmpeg", "-y",
+            "-f", "lavfi",
+            "-i", f"color=c=#111318:s={target_w}x{target_h}:r=30:d={clip_dur:.3f}",
+            "-ss", f"{clip_start:.3f}",
+            "-i", str(src),
+            "-t", f"{clip_dur:.3f}",
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-vf", vf_expr,
+        ]
+    else:
+        cmd = [
+            "ffmpeg", "-y",
+            "-ss", f"{clip_start:.3f}",
+            "-i", str(src),
+            "-t", f"{clip_dur:.3f}",
+            "-vf", vf_expr,
+        ]
+    cmd += [
         "-c:v", "libx264",
         "-preset", preset,
         "-crf", crf,

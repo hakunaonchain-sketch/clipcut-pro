@@ -16,7 +16,9 @@ def _post(url, tries=4, **kw):
                 last = RuntimeError(f"HTTP {r.status_code}"); time.sleep(min(30, wait or 3 * (k + 1))); continue
             return r
         except requests.RequestException as e:
-            last = e; time.sleep(3 * (k + 1))
+            tok = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+            msg = str(e).replace(tok, "[REDACTED]") if tok else str(e)
+            last = RuntimeError(msg); time.sleep(3 * (k + 1))
     raise last
 
 def api(method, **params):

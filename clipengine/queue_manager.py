@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -50,6 +51,7 @@ class ClipJobQueue:
         work_root: Optional[str | Path] = None,
         max_workers: int = 1,
         max_retries: int = 2,
+        max_pending_per_chat: int = 10,
     ) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,6 +59,7 @@ class ClipJobQueue:
         self.work_root.mkdir(parents=True, exist_ok=True)
         self.max_workers = max(1, int(max_workers))
         self.max_retries = max(0, int(max_retries))
+        self.max_pending_per_chat = max(1, int(max_pending_per_chat))
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
@@ -66,11 +69,20 @@ class ClipJobQueue:
         self._init_db()
         self.recover_stale_jobs()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         conn = sqlite3.connect(str(self.db_path), timeout=30, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
-        return conn
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def checkpoint(self) -> None:
+        """Flush SQLite WAL into main DB file for clean persistence."""
+        with self._lock, self._connect() as conn:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:
@@ -144,6 +156,24 @@ class ClipJobQueue:
         payload: Optional[Dict[str, Any]] = None,
         max_retries: Optional[int] = None,
     ) -> ClipJob:
+        with self._lock, self._connect() as conn:
+            dup = conn.execute(
+                "SELECT * FROM jobs WHERE chat_id = ? AND source = ? AND status IN (?, ?) ORDER BY created_at DESC LIMIT 1",
+                (int(chat_id), source, JobStatus.PENDING.value, JobStatus.RUNNING.value),
+            ).fetchone()
+            if dup is not None:
+                return self._row_to_job(dup)
+            active_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM jobs WHERE chat_id = ? AND status IN (?, ?)",
+                    (int(chat_id), JobStatus.PENDING.value, JobStatus.RUNNING.value),
+                ).fetchone()[0]
+            )
+            if active_cnt >= self.max_pending_per_chat:
+                raise RuntimeError(
+                    f"Queue limit reached ({self.max_pending_per_chat} active jobs for this chat). Wait for current jobs to finish."
+                )
+
         job_id = uuid.uuid4().hex[:8]
         workdir = str((self.work_root / f"job_{job_id}").resolve())
         Path(workdir).mkdir(parents=True, exist_ok=True)
@@ -286,7 +316,12 @@ class ClipJobQueue:
                         )
                         conn.commit()
                 else:
-                    self.update_job(job.job_id, status=JobStatus.FAILED, error=str(exc))
+                    with self._lock, self._connect() as conn:
+                        conn.execute(
+                            "UPDATE jobs SET status = ?, retries = ?, error = ?, updated_at = ? WHERE job_id = ?",
+                            (JobStatus.FAILED.value, retries, str(exc)[:1000], time.time(), job.job_id),
+                        )
+                        conn.commit()
                     if on_error:
                         try:
                             on_error(self.get_job(job.job_id) or job, exc)

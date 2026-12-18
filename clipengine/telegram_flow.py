@@ -13,7 +13,7 @@ from .captions import (
     select_yonann_hook,
     switch_caption_style,
 )
-from .cutter import render_final_export, render_preview
+from .cutter import compute_safe_boundaries, render_final_export, render_preview
 from .digest import DigestSettingsStore, run_daily_digest
 from .ingest import ingest_source, is_youtube_url
 from .moments import Moment, detect_moments
@@ -31,6 +31,11 @@ CLIP_COMMANDS = (
 
 
 def _db_path() -> Path:
+    explicit = (os.environ.get("CLIPENGINE_DB") or "").strip()
+    if explicit:
+        p = Path(explicit)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
     store_dir = Path(os.environ.get("STORE_DIR", "store"))
     store_dir.mkdir(parents=True, exist_ok=True)
     return store_dir / "clipengine.sqlite"
@@ -142,7 +147,10 @@ class ClipEngineTelegramController:
         workdir = Path(job.workdir)
         src = job.source
         if job.source_type == "telegram_file":
-            dest = workdir / "uploaded_source.mp4"
+            ext = str((job.payload or {}).get("file_ext") or ".mp4")
+            if not re.match(r"^\.[A-Za-z0-9]{1,6}$", ext):
+                ext = ".mp4"
+            dest = workdir / f"uploaded_source{ext}"
             self.tg.download_file(src, dest)
             src = str(dest)
 
@@ -191,8 +199,10 @@ class ClipEngineTelegramController:
 
     def is_clip_message(self, m: dict) -> bool:
         text = (m.get("text") or m.get("caption") or "").strip()
-        low = text.lower()
-        return any(low.startswith(cmd) for cmd in CLIP_COMMANDS)
+        if not text:
+            return False
+        cmd = text.split()[0].lower().split("@")[0]
+        return cmd in CLIP_COMMANDS
 
     def handle_message(self, m: dict) -> bool:
         chat_id = (m.get("chat") or {}).get("id")
@@ -206,17 +216,25 @@ class ClipEngineTelegramController:
         cmd = parts[0].lower().split("@")[0]
 
         if cmd == "/clip":
-            vid = m.get("video") or m.get("audio") or m.get("document")
+            doc = m.get("document")
+            doc_mime = str((doc or {}).get("mime_type") or "").lower()
+            valid_doc = doc if (doc and (doc_mime.startswith("video/") or doc_mime.startswith("audio/"))) else None
+            vid = m.get("video") or m.get("audio") or valid_doc
             url_match = re.search(r"https?://\S+", text)
             if url_match and is_youtube_url(url_match.group(0)):
                 job = self.queue.enqueue(chat_id, url_match.group(0), source_type="youtube")
                 self.tg.send_message(chat_id, f"Queued YouTube clip job {job.job_id}. Use /queue to track status.")
                 return True
+            if doc and not valid_doc and not m.get("video") and not m.get("audio"):
+                self.tg.send_message(chat_id, f"Unsupported document type ({doc_mime or 'unknown'}). Upload a video or audio file, or send a YouTube URL.")
+                return True
             if vid:
                 if (vid.get("file_size") or 0) > 20 * 1024 * 1024:
                     self.tg.send_message(chat_id, "Telegram bots can only download uploads up to 20 MB. Send a YouTube URL or smaller file.")
                     return True
-                job = self.queue.enqueue(chat_id, vid["file_id"], source_type="telegram_file")
+                fname = str(vid.get("file_name") or "")
+                ext = Path(fname).suffix.lower() if fname else (".mp3" if m.get("audio") else ".mp4")
+                job = self.queue.enqueue(chat_id, vid["file_id"], source_type="telegram_file", payload={"file_ext": ext or ".mp4"})
                 self.tg.send_message(chat_id, f"Queued uploaded media clip job {job.job_id}. Use /queue to track status.")
                 return True
             self.tg.send_message(chat_id, "Usage: /clip <youtube_url> or upload a video/audio file with caption /clip")
@@ -364,6 +382,9 @@ class ClipEngineTelegramController:
 
         if action == "qvid" and len(parts) >= 3:
             vid = parts[2]
+            if not re.match(r"^[A-Za-z0-9_-]{6,20}$", vid):
+                self.tg.send_message(chat_id, "Invalid video ID in callback.")
+                return True
             url = f"https://www.youtube.com/watch?v={vid}"
             job = self.queue.enqueue(chat_id, url, source_type="youtube")
             self.monitor.mark_video_status(vid, "queued")
@@ -372,9 +393,14 @@ class ClipEngineTelegramController:
 
         if len(parts) < 4:
             return True
-        job_id, idx = parts[2], int(parts[3])
+        job_id = parts[2]
+        try:
+            idx = int(parts[3])
+        except ValueError:
+            self.tg.send_message(chat_id, "Invalid moment index in callback.")
+            return True
         job = self.queue.get_job(job_id)
-        if not job or not job.result.get("moments") or idx >= len(job.result["moments"]):
+        if not job or int(job.chat_id) != int(chat_id) or not job.result.get("moments") or idx < 0 or idx >= len(job.result["moments"]):
             self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
             return True
 
@@ -412,7 +438,9 @@ class ClipEngineTelegramController:
             return True
 
         if action == "edsub":
-            clip_words = build_clip_words(words, m_obj.start_s, m_obj.end_s, m_obj.word_start_id, m_obj.word_end_id)
+            media_dur = float((job.result.get("media") or {}).get("duration") or m_obj.end_s)
+            clip_start, clip_end = compute_safe_boundaries(m_obj, words, media_dur)
+            clip_words = build_clip_words(words, clip_start, clip_end, m_obj.word_start_id, m_obj.word_end_id)
             cues = custom_cues or group_words_into_cues(clip_words)
             cue_lines = "\n".join(f"{c.index}: {c.text}" for c in cues)
             self.tg.send_message(
@@ -433,7 +461,13 @@ class ClipEngineTelegramController:
             return True
 
         if action == "hook" and len(parts) >= 5:
-            hook_idx = int(parts[4])
+            try:
+                hook_idx = int(parts[4])
+            except ValueError:
+                self.tg.send_message(chat_id, "Invalid hook index.")
+                return True
+            if hook_idx < 0:
+                hook_idx = 0
             yon = entry.get("captions", {}).get("yonann")
             if yon:
                 updated_yon = select_yonann_hook(yon, hook_idx)
@@ -460,13 +494,15 @@ class ClipEngineTelegramController:
 
     def _apply_subtitle_edit(self, chat_id: int, job_id: str, idx: int, new_text: str) -> None:
         job = self.queue.get_job(job_id)
-        if not job or idx >= len(job.result.get("moments") or []):
+        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
             self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
             return
         entry = job.result["moments"][idx]
         m_obj = _reconstruct_moment(entry["moment"])
         words = _reconstruct_words(job.result.get("words") or [])
-        clip_words = build_clip_words(words, m_obj.start_s, m_obj.end_s, m_obj.word_start_id, m_obj.word_end_id)
+        media_dur = float((job.result.get("media") or {}).get("duration") or m_obj.end_s)
+        clip_start, clip_end = compute_safe_boundaries(m_obj, words, media_dur)
+        clip_words = build_clip_words(words, clip_start, clip_end, m_obj.word_start_id, m_obj.word_end_id)
         orig_cues = [SubtitleCue(**c) for c in entry["custom_cues"]] if entry.get("custom_cues") else group_words_into_cues(clip_words)
         new_cues = edit_subtitles(orig_cues, new_text)
         entry["custom_cues"] = [{"index": c.index, "start": c.start, "end": c.end, "text": c.text} for c in new_cues]
@@ -476,7 +512,7 @@ class ClipEngineTelegramController:
 
     def _apply_caption_edit(self, chat_id: int, job_id: str, idx: int, new_text: str) -> None:
         job = self.queue.get_job(job_id)
-        if not job or idx >= len(job.result.get("moments") or []):
+        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
             self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
             return
         entry = job.result["moments"][idx]
@@ -494,7 +530,7 @@ class ClipEngineTelegramController:
 
     def _send_shortform_copy(self, chat_id: int, job_id: str, idx: int) -> None:
         job = self.queue.get_job(job_id)
-        if not job or idx >= len(job.result.get("moments") or []):
+        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
             self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
             return
         entry = job.result["moments"][idx]

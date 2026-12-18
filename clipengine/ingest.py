@@ -72,7 +72,7 @@ class AudioChunk:
 
 
 YOUTUBE_RE = re.compile(
-    r"https?://(?:www.|m.)?(?:youtube.com/(?:watch?v=|shorts/|live/|embed/)|youtu.be/)S+",
+    r"https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:[^\s#]*&)?v=|shorts/|live/|embed/)|youtu\.be/)[A-Za-z0-9_-]{6,}[^\s]*",
     re.IGNORECASE,
 )
 
@@ -179,11 +179,18 @@ def _write_yt_cookies(workdir: Path) -> Optional[Path]:
         return None
     cookie_file = workdir / "yt_cookies.txt"
     cookie_file.write_text(cookies + "\n", encoding="utf-8")
+    try:
+        os.chmod(cookie_file, 0o600)
+    except OSError:
+        pass
     return cookie_file
 
 
 def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> MediaInfo:
     """Download a YouTube video via yt-dlp in native 16:9 up to 1080p when source permits."""
+    url = (url or "").strip()
+    if not is_youtube_url(url) or url.startswith("-"):
+        raise IngestError(f"Invalid or unsupported YouTube URL: {url!r}")
     _require_tool("ffmpeg")
     _require_tool("ffprobe")
     wdir = Path(workdir)
@@ -199,7 +206,7 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
     ]
     if cookie_file:
         meta_cmd += ["--cookies", str(cookie_file)]
-    meta_cmd.append(url)
+    meta_cmd += ["--", url]
 
     title = ""
     channel = ""
@@ -233,9 +240,16 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
     ]
     if cookie_file:
         dl_cmd += ["--cookies", str(cookie_file)]
-    dl_cmd.append(url)
+    dl_cmd += ["--", url]
 
-    _run(dl_cmd, timeout=1800)
+    try:
+        _run(dl_cmd, timeout=1800)
+    finally:
+        if cookie_file and cookie_file.exists():
+            try:
+                cookie_file.unlink()
+            except OSError:
+                pass
 
     candidates = sorted(
         [p for p in wdir.glob("source.*") if p.suffix.lower() not in (".part", ".ytdl", ".txt", ".json")],
@@ -316,10 +330,10 @@ def _detect_silences(audio_path: Path, noise_db: str = "-32dB", min_silence_s: f
     starts: List[float] = []
     silences: List[Tuple[float, float]] = []
     for line in stderr.splitlines():
-        m_start = re.search(r"silence_start:s*([0-9.]+)", line)
+        m_start = re.search(r"silence_start:\s*([0-9.]+)", line)
         if m_start:
             starts.append(float(m_start.group(1)))
-        m_end = re.search(r"silence_end:s*([0-9.]+)", line)
+        m_end = re.search(r"silence_end:\s*([0-9.]+)", line)
         if m_end and starts:
             silences.append((starts.pop(0), float(m_end.group(1))))
     return silences

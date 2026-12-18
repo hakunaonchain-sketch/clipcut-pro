@@ -46,7 +46,7 @@ EMOJI_RE = re.compile(
 HASHTAG_RE = re.compile(r"(?<!\w)#([A-Za-z0-9_]+)")
 
 # Matches double-quoted excerpts in either smart quotes or straight quotes
-QUOTE_RE = re.compile(r'[“"]([^”"]{4,})[”"]')
+QUOTE_RE = re.compile(r'[“"]([^”"]+)[”"]')
 
 
 def normalize_for_verbatim_match(text: str) -> str:
@@ -75,7 +75,7 @@ def verify_verbatim_quotes(caption: str, verbatim_transcript: str) -> Tuple[bool
             continue
         for part in parts:
             norm_part = normalize_for_verbatim_match(part)
-            if len(norm_part) < 3:
+            if not norm_part:
                 continue
             if norm_part not in norm_tx:
                 errors.append(f"Quote is NOT an exact verbatim substring of transcript: {part!r}")

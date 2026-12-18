@@ -27,6 +27,7 @@ jobs:
       YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
       CLIPENGINE_DB: ${{ github.workspace }}/store/clipengine.sqlite
+      HEADLINE_STYLE: ${{ github.event.inputs.headline_style || 'yonann' }}
     steps:
       - uses: actions/checkout@v4
       - name: Load state store (data branch)
@@ -45,10 +46,13 @@ jobs:
         run: |
           cd store
           [ -f clipengine.sqlite ] || exit 0
+          python3 -c "import sqlite3; c=sqlite3.connect('clipengine.sqlite'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()" || true
+          rm -f clipengine.sqlite-wal clipengine.sqlite-shm
           if [ ! -d .git ] && [ ! -f .git ]; then
             git init -q -b data
             git remote add origin "$(git -C .. remote get-url origin)"
+            git -C .. config --get http.https://github.com/.extraheader >/dev/null && git config http.https://github.com/.extraheader "$(git -C .. config --get http.https://github.com/.extraheader)" || true
           fi
           git add clipengine.sqlite
           git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "daily digest state update" || exit 0
-          git push -q origin HEAD:data || true
+          git push -q origin HEAD:data || { git pull --rebase -q origin data && git push -q origin HEAD:data; }
