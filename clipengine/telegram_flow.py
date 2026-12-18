@@ -160,7 +160,7 @@ class ClipEngineTelegramController:
             try:
                 fn()
             except Exception as exc:
-                self.tg.send_message(chat_id, f"Background {task_key} failed: {str(exc)[:300]}")
+                self.tg.send_message(chat_id, f"Background {task_key} failed: {str(exc)[:800]}")
             finally:
                 with self._bg_lock:
                     self._bg_running.discard(task_key)
@@ -182,7 +182,7 @@ class ClipEngineTelegramController:
         self._bg_executor.shutdown(wait=wait)
 
     def _on_job_error(self, job: ClipJob, exc: Exception) -> None:
-        self.tg.send_message(job.chat_id, f"Clip job {job.job_id} failed: {str(exc)[:300]}")
+        self.tg.send_message(job.chat_id, f"Clip job {job.job_id} failed: {str(exc)[:800]}")
 
     def _process_clip_job(self, job: ClipJob) -> Dict[str, Any]:
         chat_id = job.chat_id

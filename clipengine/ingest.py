@@ -199,7 +199,8 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
 
     # YouTube frequently bot-checks datacenter IPs on the default web client;
     # cycle alternative player clients first when no YT_COOKIES secret is set.
-    clients: list[Optional[str]] = [None, "android_vr", "tv_simply,mweb", "ios"] if cookie_file else ["android_vr", "tv_simply,mweb", "ios", None]
+    clients: list[Optional[str]] = [None, "mweb,tv,web_safari", "android_vr", "tv_simply,mweb", "ios"] if cookie_file else ["mweb,tv,web_safari", "android_vr", "tv_simply,mweb", "ios", None]
+    proxy_url = os.environ.get("YT_PROXY", "").strip()
 
     title = ""
     channel = ""
@@ -225,6 +226,8 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
                 meta_cmd += ["--extractor-args", f"youtube:player_client={pc}"]
             if cookie_file:
                 meta_cmd += ["--cookies", str(cookie_file)]
+            if proxy_url:
+                meta_cmd += ["--proxy", proxy_url]
             meta_cmd += ["--", url]
             try:
                 meta_proc = _run(meta_cmd, timeout=90)
@@ -259,6 +262,8 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
                 dl_cmd += ["--extractor-args", f"youtube:player_client={pc}"]
             if cookie_file:
                 dl_cmd += ["--cookies", str(cookie_file)]
+            if proxy_url:
+                dl_cmd += ["--proxy", proxy_url]
             dl_cmd += ["--", url]
             try:
                 _run(dl_cmd, timeout=1800)
@@ -272,11 +277,14 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
                 last_err = exc
                 continue
         if last_err is not None:
-            hint = (
-                " (YouTube blocked GitHub's server IP on all player clients. "
-                "Add a YT_COOKIES secret in GitHub repo Settings, or upload the video / send a Google Drive link.)"
-            )
-            raise IngestError(f"{last_err}{hint}") from last_err
+            err_text = str(last_err)
+            if "Sign in to confirm you're not a bot" in err_text or "confirm you" in err_text:
+                raise IngestError(
+                    "YouTube blocked GitHub's datacenter IP ('Sign in to confirm you're not a bot') across all player clients. "
+                    "Fix: add a YT_COOKIES secret (cookies.txt from a signed-in YouTube browser session) in GitHub repo Secrets, "
+                    "or send the video as a file upload / Google Drive link."
+                ) from last_err
+            raise IngestError(err_text) from last_err
     finally:
         if cookie_file and cookie_file.exists():
             try:
