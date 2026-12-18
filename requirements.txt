@@ -7,3 +7,4 @@ scipy
 pillow
 cryptography
 faster-whisper
+pytest

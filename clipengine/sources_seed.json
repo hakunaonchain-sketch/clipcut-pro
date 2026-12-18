@@ -1,0 +1,1845 @@
+{
+  "title": "Clipping source-channel database",
+  "generated": "2026-12-18 (WAT)",
+  "basis": "Sources credited in the saved @yonann dataset (/workspace/research/yonann-study/rows2.json, 154 posts) and @katsuxbt dataset (/workspace/katsuxbt-compare), expanded with similar high-signal long-form channels.",
+  "verification": "YouTube channels checked live with yt-dlp (channel name, handle, ID, recent uploads) and the channel RSS feed (upload cadence). Example videos checked with YouTube oEmbed (live title and owning channel must match). X accounts checked with the X API user lookup and/or the X link on the YouTube channel page.",
+  "counts": {
+    "total": 51,
+    "by_category": {
+      "Finance and investing": 6,
+      "Crypto and Web3": 7,
+      "Business and entrepreneurship": 6,
+      "AI and technology": 6,
+      "Sports and athletes": 8,
+      "Psychology and human behaviour": 6,
+      "Entertainment and culture": 6,
+      "Interesting interviews and conversations": 6
+    },
+    "by_origin": {
+      "Clipped by @yonann": 15,
+      "Clipped by @katsuxbt": 9,
+      "Expanded high-signal source": 27
+    }
+  },
+  "other_credited_sources_not_profiled": {
+    "@yonann": [
+      "Deadline (@DEADLINE)",
+      "Jimmy Kimmel Live",
+      "The Pete and Sebastian Show (Sebastian Maniscalco)",
+      "Tom Papa podcast",
+      "Impaulsive (Logan Paul)",
+      "Rich Eisen Show",
+      "Miles Deutscher (AI clips)",
+      "Grant Cardone",
+      "Kevin O'Leary",
+      "The View, GMA, BBC Radio 1, Vanity Fair (credited once or twice)"
+    ],
+    "@katsuxbt": [
+      "Curious Mike Podcast (Michael Porter Jr. channel)",
+      "Get To The Point Podcast",
+      "Not Just Football with Cam Heyward",
+      "Out The Mud Podcast",
+      "Legends in Session with Horace Grant",
+      "Byron Scott's Fast Break",
+      "Listen and Laugh (Ice Cube & Mike Epps)",
+      "Amongst Legends",
+      "KG & Stephen A",
+      "Football Related",
+      "@nothingsoffpod (Tim Donaghy clips)",
+      "@coach2c_, @warriors, CBS Mornings, Bleacher Report, YMH Studios (credited once or twice)"
+    ]
+  },
+  "sources": [
+    {
+      "id": 1,
+      "category": "Finance and investing",
+      "channel_name": "The Ramsey Show Highlights",
+      "youtube_channel_url": "https://www.youtube.com/@TheRamseyShow",
+      "youtube_channel_id": "UC7eBNeDW1GQf2NJQ6G6gAxw",
+      "x_account": "https://x.com/RamseyShow",
+      "x_note": "Show account linked from the YouTube channel page; @yonann credits the host @DaveRamsey.",
+      "main_niche": "Finance and investing",
+      "typical_content_format": "Caller-driven personal-finance call-in show; the Highlights channel posts 5–10 min caller segments, full live shows run about 50–70 min.",
+      "why_worth_monitoring": "Callers bring concrete money stakes (large debts, mortgages, marriage-and-money disputes) and Dave Ramsey answers bluntly, so each segment is a self-contained conflict with a verdict.",
+      "example_videos": [
+        {
+          "title": "We Have a $300,000 HELOC And No Savings",
+          "url": "https://www.youtube.com/watch?v=PaYidFSpESc",
+          "channel_confirmed": "The Ramsey Show Highlights"
+        },
+        {
+          "title": "Husband Racked Up $600,000 In Debt",
+          "url": "https://www.youtube.com/watch?v=4JZS2RGslvM",
+          "channel_confirmed": "The Ramsey Show Highlights"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 6 days to 18 Dec 2026 (daily caller segments plus full ~1h shows on the streams tab).",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in @yonann posts as ft. @DaveRamsey @RachelCruze (and @KenColeman).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2125319603962417489",
+        "https://x.com/yonann/status/2054541921591136513"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-12",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 2,
+      "category": "Finance and investing",
+      "channel_name": "The Compound",
+      "youtube_channel_url": "https://www.youtube.com/@TheCompoundNews",
+      "youtube_channel_id": "UCBRpqrzuuqE8TZcWw75JSdw",
+      "x_account": "https://x.com/TheCompoundNews",
+      "x_note": "Show account linked from the YouTube channel page.",
+      "main_niche": "Finance and investing",
+      "typical_content_format": "Long-form market podcasts and live shows (Animal Spirits, The Compound and Friends), typically 30–90 min.",
+      "why_worth_monitoring": "Hosts and guests make quotable market calls and contrarian takes on stocks, the Fed and crypto, with clear setups and payoffs.",
+      "example_videos": [
+        {
+          "title": "The Fed Just Might Crash the Stock Market | Animal Spirits 495",
+          "url": "https://www.youtube.com/watch?v=l0wttfTUcOA",
+          "channel_confirmed": "The Compound"
+        },
+        {
+          "title": "Tom Lee says \"This is it.\" | TCAF 272",
+          "url": "https://www.youtube.com/watch?v=IArSNbAXrVU",
+          "channel_confirmed": "The Compound"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 6 days to 18 Dec 2026; recent videos mostly 30–90 min.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar finance source; not credited in the saved @yonann/@katsuxbt datasets.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-12",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 3,
+      "category": "Finance and investing",
+      "channel_name": "Invest Like The Best",
+      "youtube_channel_url": "https://www.youtube.com/@ILTB_Podcast",
+      "youtube_channel_id": "UCpQBb0fToph3jrDulwz1iUQ",
+      "x_account": "https://x.com/InvestLikeBest",
+      "x_note": "Podcast account verified on X.",
+      "main_niche": "Finance and investing",
+      "typical_content_format": "Long-form interviews with investors, founders and executives, typically 1–2h.",
+      "why_worth_monitoring": "Top investors explain decisions, mistakes and frameworks in depth; strong for lessons-learned and conviction moments.",
+      "example_videos": [
+        {
+          "title": "What 15 Years at Warren Buffett's Side Taught Todd Combs",
+          "url": "https://www.youtube.com/watch?v=YYp8i_GjTSA",
+          "channel_confirmed": "Invest Like The Best"
+        },
+        {
+          "title": "What Michael Dell Sees That the Market Doesn't",
+          "url": "https://www.youtube.com/watch?v=eRiXHKfFoM8",
+          "channel_confirmed": "Invest Like The Best"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads over 42 days to 18 Dec 2026; recent episodes about 1–2h.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar finance source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-11-06",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 4,
+      "category": "Finance and investing",
+      "channel_name": "Real Vision",
+      "youtube_channel_url": "https://www.youtube.com/@RealVisionFinance",
+      "youtube_channel_id": "UCGXWKlq1Oxr3ddEtmKhAkPg",
+      "x_account": "https://x.com/RealVision",
+      "x_note": "Brand account verified on X.",
+      "main_niche": "Finance and investing",
+      "typical_content_format": "Macro and crypto interviews, conference interviews and live market shows, typically 25–50 min.",
+      "why_worth_monitoring": "Macro thinkers and traders discuss the dollar, markets and Bitcoin with directional calls that clip into standalone takes.",
+      "example_videos": [
+        {
+          "title": "What’s next for the Dollar? With Andreas Steno | Macro Mondays",
+          "url": "https://www.youtube.com/watch?v=p1fFXlVzXOs",
+          "channel_confirmed": "Real Vision"
+        },
+        {
+          "title": "Trading the Markets: A Christmas Bitcoin Massacre? | w/ Kris Bullock and Bijan Maleki",
+          "url": "https://www.youtube.com/watch?v=DekYzRoXn1I",
+          "channel_confirmed": "Real Vision"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 8 days to 17 Dec 2026; recent interviews about 25–50 min.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar finance source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-09",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 5,
+      "category": "Finance and investing",
+      "channel_name": "Patrick Boyle",
+      "youtube_channel_url": "https://www.youtube.com/@PBoyle",
+      "youtube_channel_id": "UCASM0cgfkJxQ1ICmRilfHLw",
+      "x_account": "None verified",
+      "x_note": "No official X account verified.",
+      "main_niche": "Finance and investing",
+      "typical_content_format": "Single-presenter finance explainers and investigations, typically 30–45 min.",
+      "why_worth_monitoring": "Dry, story-driven breakdowns of market events, famous investors and frauds, with strong narrative arcs and punchlines.",
+      "example_videos": [
+        {
+          "title": "\"We May Have Just Nationalized Nvidia\"",
+          "url": "https://www.youtube.com/watch?v=bUG55deqDXE",
+          "channel_confirmed": "Patrick Boyle"
+        },
+        {
+          "title": "How Economists Finally Cracked Warren Buffett",
+          "url": "https://www.youtube.com/watch?v=7mD_ZMv9TZQ",
+          "channel_confirmed": "Patrick Boyle"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads over 98 days to 12 Dec 2026 (roughly weekly); recent videos about 35–45 min.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar finance source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-09-05",
+        "newest": "2026-12-12"
+      }
+    },
+    {
+      "id": 6,
+      "category": "Finance and investing",
+      "channel_name": "The Iced Coffee Hour",
+      "youtube_channel_url": "https://www.youtube.com/@TheIcedCoffeeHour",
+      "youtube_channel_id": "UCMSYZVlQmyG8_2MkIKzg0kw",
+      "x_account": "https://x.com/TheICHpodcast",
+      "x_note": "Podcast account verified on X.",
+      "main_niche": "Finance and investing",
+      "typical_content_format": "Long-form interviews with investors, entrepreneurs and creators, typically 1–2h.",
+      "why_worth_monitoring": "Guests share money stories, warnings and controversies in casual conversation; titles lean on stakes and conflict.",
+      "example_videos": [
+        {
+          "title": "‘Big Short’ Investor: This ALWAYS Happens Before The Market Bubble Pops (Buyer Beware)",
+          "url": "https://www.youtube.com/watch?v=v9hRtlbUrrM",
+          "channel_confirmed": "The Iced Coffee Hour"
+        },
+        {
+          "title": "WARNING: How Car Dealerships Lie & Cheat To STEAL Your Money! | Tomi Mikula",
+          "url": "https://www.youtube.com/watch?v=P63bQ3pNmYw",
+          "channel_confirmed": "The Iced Coffee Hour"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 10 days to 17 Dec 2026; recent episodes about 1–2h.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar finance source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-07",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 7,
+      "category": "Crypto and Web3",
+      "channel_name": "The Rollup",
+      "youtube_channel_url": "https://www.youtube.com/@TheRollupCo",
+      "youtube_channel_id": "UCC2UPtfjtdAgofzuxUPZJ6g",
+      "x_account": "https://x.com/therollupco",
+      "x_note": "Credited by @yonann and linked from the YouTube channel page.",
+      "main_niche": "Crypto and Web3",
+      "typical_content_format": "Crypto interviews (about 25–50 min) plus daily live streams of about 1.5–2.5h with industry guests.",
+      "why_worth_monitoring": "Founders and executives give direct takes on tokenization, stablecoins and market cycles; guests like CZ produce quotable claims.",
+      "example_videos": [
+        {
+          "title": "Don Wilson: This Is The Most Disruptive Technology Markets Have Ever Seen (Capital Boom)",
+          "url": "https://www.youtube.com/watch?v=2WFjJLka6QQ",
+          "channel_confirmed": "The Rollup"
+        },
+        {
+          "title": "Sam Kazemian: A Bear Market Is A Bull Market For Stablecoins (Stablecoin Supercycle)",
+          "url": "https://www.youtube.com/watch?v=3_H56Vw8ZmE",
+          "channel_confirmed": "The Rollup"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 5 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in @yonann posts (ft. @cz_binance @andyyy @therollupco; WisdomTree CIO; Canary Capital CEO).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2115571355290890590",
+        "https://x.com/yonann/status/2115235482082976236"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-13",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 8,
+      "category": "Crypto and Web3",
+      "channel_name": "threadguy (Counterparty)",
+      "youtube_channel_url": "https://www.youtube.com/@notthreadguy",
+      "youtube_channel_id": "UCyLaBb4OibRL7KMdd4wZ0OQ",
+      "x_account": "https://x.com/notthreadguy",
+      "x_note": "Credited by @yonann as @notthreadguy @counterpartytv.",
+      "main_niche": "Crypto and Web3",
+      "typical_content_format": "Edited interviews and market breakdowns (about 20–80 min) plus daily live streams of about 2.5h.",
+      "why_worth_monitoring": "Trader interviews and market talk with candid PnL stories and blunt opinions; strong money-stakes hooks.",
+      "example_videos": [
+        {
+          "title": "He Made Millions Playing Poker. Now He's a Top Crypto Trader",
+          "url": "https://www.youtube.com/watch?v=r4z8YgEbnFI",
+          "channel_confirmed": "threadguy"
+        },
+        {
+          "title": "Anthropic is Taking Over Washington (what it means for the market)",
+          "url": "https://www.youtube.com/watch?v=0agww3n9EsE",
+          "channel_confirmed": "threadguy"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 3 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 11 @yonann posts (e.g. ft. @ChrisCamillo @notthreadguy @counterpartytv).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2055067003581342206",
+        "https://x.com/yonann/status/2055052324700057737"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-15",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 9,
+      "category": "Crypto and Web3",
+      "channel_name": "Easy | Not So Easy Money",
+      "youtube_channel_url": "https://www.youtube.com/@NotSoEasyMoneyLive",
+      "youtube_channel_id": "UCl_4vynxuRqQ_CwbjobpjMg",
+      "x_account": "https://x.com/NotSoEasyMoney",
+      "x_note": "Credited by @yonann.",
+      "main_niche": "Crypto and Web3",
+      "typical_content_format": "Weekday live market streams (about 1h) and edited explainers (about 10–15 min) on crypto, stocks and AI.",
+      "why_worth_monitoring": "Opinionated market commentary linking AI, stocks and crypto; frequent bold claims usable as hooks.",
+      "example_videos": [
+        {
+          "title": "The Corruption Inside NVIDIA: Why I Sold My Shares & Shorted the Stock",
+          "url": "https://www.youtube.com/watch?v=HzUJ2SaHkpA",
+          "channel_confirmed": "Easy | Not So Easy Money"
+        },
+        {
+          "title": "Is Your Money SAFE!? | AI Bank Hack Fears | Jake Paul Dumps Bitcoin | Hyperliquid Whales",
+          "url": "https://www.youtube.com/watch?v=I21hgAAv5eQ",
+          "channel_confirmed": "Easy | Not So Easy Money"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 14 days to 18 Dec 2026; long-form mainly on the streams tab.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 6 @yonann posts.",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2054956542449836367",
+        "https://x.com/yonann/status/2054637114017599922"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-04",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 10,
+      "category": "Crypto and Web3",
+      "channel_name": "rasmr",
+      "youtube_channel_url": "https://www.youtube.com/@rasmrr",
+      "youtube_channel_id": "UCT4cClxyjPuPGZg4edI-FPQ",
+      "x_account": "https://x.com/rasmr_eth",
+      "x_note": "Credited by @yonann and linked from the YouTube channel page.",
+      "main_niche": "Crypto and Web3",
+      "typical_content_format": "Daily live streams on BTC and markets (about 1–2.5h), interviews and edited videos (about 10–20 min).",
+      "why_worth_monitoring": "Personal trading stories, PnL reveals and confrontational interviews; @yonann drew heavily on these candid moments.",
+      "example_videos": [
+        {
+          "title": "Confronting Clavicular on Bitcoin, Satoshi's Identity & Post-Quantum Cryptography",
+          "url": "https://www.youtube.com/watch?v=ehuWtu-4Dng",
+          "channel_confirmed": "rasmr"
+        },
+        {
+          "title": "How I Made $142,906 in 1 Week Trading Crypto Futures",
+          "url": "https://www.youtube.com/watch?v=lPxV8kAfcV4",
+          "channel_confirmed": "rasmr"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 16 days to 17 Dec 2026; long-form mainly on the streams tab.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 21 @yonann posts, the most of any source in the dataset.",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2131514362368258179",
+        "https://x.com/yonann/status/2131479633816142189"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-01",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 11,
+      "category": "Crypto and Web3",
+      "channel_name": "Bankless",
+      "youtube_channel_url": "https://www.youtube.com/@Bankless",
+      "youtube_channel_id": "UCAl9Ld79qaZxp9JzEOwd3aA",
+      "x_account": "https://x.com/Bankless",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "Crypto and Web3",
+      "typical_content_format": "Long-form crypto interviews and debates, typically 45–90 min.",
+      "why_worth_monitoring": "Deep conversations on Bitcoin, Ethereum and DeFi with researchers and founders; good for thesis and risk moments.",
+      "example_videos": [
+        {
+          "title": "Can Bitcoin Survive the Age of AI?",
+          "url": "https://www.youtube.com/watch?v=h2Aq8jsx0ak",
+          "channel_confirmed": "Bankless"
+        },
+        {
+          "title": "Bitcoin's Next Steps: New Signatures, Frozen Coins & Bigger Blocks?",
+          "url": "https://www.youtube.com/watch?v=oJcENOj6a4o",
+          "channel_confirmed": "Bankless"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads over 22 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar crypto source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-11-26",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 12,
+      "category": "Crypto and Web3",
+      "channel_name": "Anthony Pompliano",
+      "youtube_channel_url": "https://www.youtube.com/@AnthonyPompliano",
+      "youtube_channel_id": "UCevXpeL8cNyAnww-NqJ4m2w",
+      "x_account": "https://x.com/APompliano",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "Crypto and Web3",
+      "typical_content_format": "Interviews and market commentary, typically 35–70 min, plus long event streams.",
+      "why_worth_monitoring": "Bitcoin and AI debates with well-known bulls and skeptics; clear disagreements that clip well.",
+      "example_videos": [
+        {
+          "title": "Bitcoin Is Going Below $10,000?! Peter Schiff Explains Why",
+          "url": "https://www.youtube.com/watch?v=uESjuJ_Y5mE",
+          "channel_confirmed": "Anthony Pompliano"
+        },
+        {
+          "title": "Why Bitcoin Goes HIGHER From AI Explosion",
+          "url": "https://www.youtube.com/watch?v=iaSptOuzp5Y",
+          "channel_confirmed": "Anthony Pompliano"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 3 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar crypto source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-15",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 13,
+      "category": "Crypto and Web3",
+      "channel_name": "Milk Road",
+      "youtube_channel_url": "https://www.youtube.com/@MilkRoadDaily",
+      "youtube_channel_id": "UCEaYvbpM1JI2HWKvnikBT-g",
+      "x_account": "https://x.com/milkroaddaily",
+      "x_note": "Account verified on X as Milk Road Crypto.",
+      "main_niche": "Crypto and Web3",
+      "typical_content_format": "Crypto interviews and market shows, typically 30–70 min.",
+      "why_worth_monitoring": "Analysts and founders discuss market direction, AI and crypto narratives with punchy predictions.",
+      "example_videos": [
+        {
+          "title": "The AI Threat Could Turn Bitcoin and Ethereum Into the World's Most Valuable Assets",
+          "url": "https://www.youtube.com/watch?v=s5j4959z61M",
+          "channel_confirmed": "Milk Road"
+        },
+        {
+          "title": "A Yale Cryptographer Explains Why Bitcoin’s Quantum Panic Is Overblown",
+          "url": "https://www.youtube.com/watch?v=ROHUQWFsxR8",
+          "channel_confirmed": "Milk Road"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 14 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar crypto source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-03",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 14,
+      "category": "Business and entrepreneurship",
+      "channel_name": "Build or Break",
+      "youtube_channel_url": "https://www.youtube.com/@buildorbreak",
+      "youtube_channel_id": "UCHn0krddLMCLMTfE5HPqOXQ",
+      "x_account": "https://x.com/buildorbreakpod",
+      "x_note": "Credited by @yonann.",
+      "main_niche": "Business and entrepreneurship",
+      "typical_content_format": "Long-form interviews with founders and leaders, typically about 1h, plus short clips.",
+      "why_worth_monitoring": "Founder stories with setbacks and turning points (e.g. Mark Cuban anecdotes) that form complete story arcs.",
+      "example_videos": [
+        {
+          "title": "How Shake Shack Went from a Hot Dog Cart to a Burger Empire: Danny Meyer Reveals the Secret",
+          "url": "https://www.youtube.com/watch?v=ZSKMN9h3p70",
+          "channel_confirmed": "Build or Break"
+        },
+        {
+          "title": "Columnist Bret Stephens: \"I Figured I Was Going to Get Fired\" From the New York Times",
+          "url": "https://www.youtube.com/watch?v=vq5sHy_8QJY",
+          "channel_confirmed": "Build or Break"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 10 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 3 @yonann posts (ft. @mcuban @buildorbreakpod).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2115160100113363290",
+        "https://x.com/yonann/status/2115146627568590968"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-08",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 15,
+      "category": "Business and entrepreneurship",
+      "channel_name": "The Diary Of A CEO",
+      "youtube_channel_url": "https://www.youtube.com/@TheDiaryOfACEO",
+      "youtube_channel_id": "UCGq-a57w-aPwyi3pW7XLiHw",
+      "x_account": "https://x.com/StevenBartlett",
+      "x_note": "Host account linked from the YouTube channel page.",
+      "main_niche": "Business and entrepreneurship",
+      "typical_content_format": "Long-form interviews, typically 1.5–2h.",
+      "why_worth_monitoring": "Very high-reach interviews with candid personal and business revelations; titles are built as curiosity hooks.",
+      "example_videos": [
+        {
+          "title": "Tyson Fury & Anthony Joshua: The Unfiltered Sit-Down They Thought Would Never Happen!",
+          "url": "https://www.youtube.com/watch?v=GfzOnhAAk48",
+          "channel_confirmed": "The Diary Of A CEO"
+        },
+        {
+          "title": "Are You Ready For The AI Financial Meltdown Coming In 2027?",
+          "url": "https://www.youtube.com/watch?v=H09zz0PMOIQ",
+          "channel_confirmed": "The Diary Of A CEO"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 16 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar business source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-01",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 16,
+      "category": "Business and entrepreneurship",
+      "channel_name": "My First Million",
+      "youtube_channel_url": "https://www.youtube.com/@MyFirstMillionPod",
+      "youtube_channel_id": "UCyaN6mg5u8Cjy2ZI4ikWaug",
+      "x_account": "https://x.com/myfirstmilpod",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "Business and entrepreneurship",
+      "typical_content_format": "Conversational business podcast, typically about 50–80 min.",
+      "why_worth_monitoring": "Business ideas, money stories and founder lessons delivered in punchy back-and-forth exchanges.",
+      "example_videos": [
+        {
+          "title": "I just made $55M cash. Here’s what I’m doing with it.",
+          "url": "https://www.youtube.com/watch?v=kUzw26RfbZs",
+          "channel_confirmed": "My First Million"
+        },
+        {
+          "title": "Someone gave Claude, GPT, and Gemini $1,000 to get rich. Here’s what happened",
+          "url": "https://www.youtube.com/watch?v=L58bijT-v1E",
+          "channel_confirmed": "My First Million"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 9 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar business source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-09",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 17,
+      "category": "Business and entrepreneurship",
+      "channel_name": "All-In Podcast",
+      "youtube_channel_url": "https://www.youtube.com/@allin",
+      "youtube_channel_id": "UCESLZhusAkFfsNsApnjF_Cg",
+      "x_account": "https://x.com/theallinpod",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "Business and entrepreneurship",
+      "typical_content_format": "Panel podcast with four investors, typically 1–2h, plus CEO interviews.",
+      "why_worth_monitoring": "Strong opinions and disagreements on business, tech and markets from billionaire investors.",
+      "example_videos": [
+        {
+          "title": "Andy Jassy: Amazon's AI Buildout, $1T AWS, Open Source, NYC vs Amazon & the Data Center Fight",
+          "url": "https://www.youtube.com/watch?v=cvQpGNXe4kw",
+          "channel_confirmed": "All-In Podcast"
+        },
+        {
+          "title": "Jensen Grilled, Nvidia Under Fire, Encryption Panic, Warren Buffett's Legacy",
+          "url": "https://www.youtube.com/watch?v=JxMjFeuXS3w",
+          "channel_confirmed": "All-In Podcast"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 15 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar business source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-02",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 18,
+      "category": "Business and entrepreneurship",
+      "channel_name": "How I Built This",
+      "youtube_channel_url": "https://www.youtube.com/@HowIBuiltThis",
+      "youtube_channel_id": "UCpgddymxIIzX914mF6BnzzQ",
+      "x_account": "https://x.com/HowIBuiltThis",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "Business and entrepreneurship",
+      "typical_content_format": "Founder interview podcast, typically about 70–80 min.",
+      "why_worth_monitoring": "Origin stories with early failures and breakthroughs, which give clips a clear beginning, turn and payoff.",
+      "example_videos": [
+        {
+          "title": "How FarmVille Took Over Facebook—and What Went Wrong | Zynga Founder Mark Pincus",
+          "url": "https://www.youtube.com/watch?v=xa0OmgH-8ok",
+          "channel_confirmed": "How I Built This"
+        },
+        {
+          "title": "Rothy's: The Wild Story Behind a $1B Shoe Brand",
+          "url": "https://www.youtube.com/watch?v=rpMvKhzS83o",
+          "channel_confirmed": "How I Built This"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 17 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar business source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-11-30",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 19,
+      "category": "Business and entrepreneurship",
+      "channel_name": "David Senra",
+      "youtube_channel_url": "https://www.youtube.com/@DavidSenra",
+      "youtube_channel_id": "UCy2FPslt0LLPsIV0iukvHpQ",
+      "x_account": "https://x.com/DavidSenra",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "Business and entrepreneurship",
+      "typical_content_format": "Long-form conversations with founders, typically about 1–1.5h.",
+      "why_worth_monitoring": "Founders describe obsession, ambition and hard decisions in memorable lines.",
+      "example_videos": [
+        {
+          "title": "The Future of Software & The Power Of One Person | DHH & Tobi Lütke",
+          "url": "https://www.youtube.com/watch?v=AabK-NTWK5s",
+          "channel_confirmed": "David Senra"
+        },
+        {
+          "title": "How to Sell $1 Billion of Product With No Marketing | Carl Pei, Nothing",
+          "url": "https://www.youtube.com/watch?v=pm3fH88zpMQ",
+          "channel_confirmed": "David Senra"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 14 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar business source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-04",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 20,
+      "category": "AI and technology",
+      "channel_name": "Lex Fridman",
+      "youtube_channel_url": "https://www.youtube.com/@lexfridman",
+      "youtube_channel_id": "UCSHZKyawb77ixDdsGog4iWA",
+      "x_account": "https://x.com/lexfridman",
+      "x_note": "Verified on X and linked from the YouTube channel page.",
+      "main_niche": "AI and technology",
+      "typical_content_format": "Very long interviews, typically 3–4h.",
+      "why_worth_monitoring": "AI researchers, founders and public figures go deep; standout predictions and explanations can be lifted as clips.",
+      "example_videos": [
+        {
+          "title": "Threat of Superintelligent AI and the Future of Human Civilization | Lex Fridman Podcast #506",
+          "url": "https://www.youtube.com/watch?v=69lmLakvDdE",
+          "channel_confirmed": "Lex Fridman"
+        },
+        {
+          "title": "GTA 6, Crime, Jewel Heists, Prison, Corrupt Cops, Mafia, Miami & Money | Lex Fridman Podcast #505",
+          "url": "https://www.youtube.com/watch?v=v1X9Fqs5a14",
+          "channel_confirmed": "Lex Fridman"
+        }
+      ],
+      "long_form": "Yes, but less frequent. 15 uploads in the channel feed span 11 Mar to 1 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar AI/interview source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-03-11",
+        "newest": "2026-12-01"
+      }
+    },
+    {
+      "id": 21,
+      "category": "AI and technology",
+      "channel_name": "Dwarkesh Patel",
+      "youtube_channel_url": "https://www.youtube.com/@DwarkeshPatel",
+      "youtube_channel_id": "UCXl4i9dYBrFOabk0xGmbkRA",
+      "x_account": "https://x.com/dwarkesh_sp",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "AI and technology",
+      "typical_content_format": "Long-form interviews on AI, typically 1–1.5h, plus essays.",
+      "why_worth_monitoring": "Frontier AI researchers make striking predictions and debate timelines, which make strong hooks.",
+      "example_videos": [
+        {
+          "title": "AIs might overthrow the government within a year – Paul Christiano",
+          "url": "https://www.youtube.com/watch?v=SyHM5hNPAEo",
+          "channel_confirmed": "Dwarkesh Patel"
+        },
+        {
+          "title": "An honest conversation about what's happening in AI",
+          "url": "https://www.youtube.com/watch?v=TbKkN1cesTo",
+          "channel_confirmed": "Dwarkesh Patel"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 15 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar AI source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-02",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 22,
+      "category": "AI and technology",
+      "channel_name": "No Priors",
+      "youtube_channel_url": "https://www.youtube.com/@NoPriorsPodcast",
+      "youtube_channel_id": "UCSI7h9hydQ40K5MJHnCrQvw",
+      "x_account": "https://x.com/NoPriorsPod",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "AI and technology",
+      "typical_content_format": "Interviews with AI founders and researchers, typically 30–60 min.",
+      "why_worth_monitoring": "Builders explain what they are shipping and where AI is heading, with concrete numbers.",
+      "example_videos": [
+        {
+          "title": "How Devin Hit $1.3B in 2 Years: Cognition CEO Scott Wu on Agentic AI",
+          "url": "https://www.youtube.com/watch?v=K-7ml6dpVJo",
+          "channel_confirmed": "No Priors: AI, Machine Learning, Tech, & Startups"
+        },
+        {
+          "title": "Superintelligence Needs the Physical World with CEO and Co-Founder of Arda Bob McGrew",
+          "url": "https://www.youtube.com/watch?v=_wLzJINt9iQ",
+          "channel_confirmed": "No Priors: AI, Machine Learning, Tech, & Startups"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads over 38 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar AI source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-11-09",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 23,
+      "category": "AI and technology",
+      "channel_name": "Latent Space",
+      "youtube_channel_url": "https://www.youtube.com/@LatentSpacePod",
+      "youtube_channel_id": "UCxBcwypKK-W3GHd_RZ9FZrQ",
+      "x_account": "https://x.com/latentspacepod",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "AI and technology",
+      "typical_content_format": "Technical AI engineering interviews and discussions, typically about 1–2h.",
+      "why_worth_monitoring": "AI leaders discuss agents and products; best for tech-savvy audiences.",
+      "example_videos": [
+        {
+          "title": "Would You Send an AI Agent to a Meeting in Your Place? — Atlassian CEO Mike Cannon-Brookes",
+          "url": "https://www.youtube.com/watch?v=5AC_gIAjrtg",
+          "channel_confirmed": "Latent Space"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 18 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar AI source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-11-30",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 24,
+      "category": "AI and technology",
+      "channel_name": "a16z",
+      "youtube_channel_url": "https://www.youtube.com/@a16z",
+      "youtube_channel_id": "UC9cn0TuPq4dnbTY-CBsm8XA",
+      "x_account": "https://x.com/a16z",
+      "x_note": "Verified on X.",
+      "main_niche": "AI and technology",
+      "typical_content_format": "Interviews and discussions on AI, tech and investing, typically 25–60 min.",
+      "why_worth_monitoring": "Investors and operators explain AI infrastructure, capital and company building.",
+      "example_videos": [
+        {
+          "title": "Why the Biggest Winners in Tech Can Still Be Underestimated",
+          "url": "https://www.youtube.com/watch?v=3lLpaKWWtYQ",
+          "channel_confirmed": "a16z"
+        },
+        {
+          "title": "Alan Waxman on Power, Chips, and the Capital Behind the AI Boom",
+          "url": "https://www.youtube.com/watch?v=1VSE7szTivg",
+          "channel_confirmed": "a16z"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 10 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar tech/VC source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-08",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 25,
+      "category": "AI and technology",
+      "channel_name": "Lenny's Podcast",
+      "youtube_channel_url": "https://www.youtube.com/@LennysPodcast",
+      "youtube_channel_id": "UC6t1O76G0jYXOAoYCm153dA",
+      "x_account": "https://x.com/lennysan",
+      "x_note": "Host account verified on X.",
+      "main_niche": "AI and technology",
+      "typical_content_format": "Product and tech interviews, typically about 1–1.5h.",
+      "why_worth_monitoring": "Product leaders discuss how AI changes work and careers; practical, quotable advice.",
+      "example_videos": [
+        {
+          "title": "Coding is solved: Now what do we do? | Simon Willison",
+          "url": "https://www.youtube.com/watch?v=izuAcwXLDso",
+          "channel_confirmed": "Lenny's Podcast"
+        },
+        {
+          "title": "We’re entering the era of generalists | Inside tech’s next wave",
+          "url": "https://www.youtube.com/watch?v=Xa6rrKzNTIg",
+          "channel_confirmed": "Lenny's Podcast"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 17 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar tech source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-01",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 26,
+      "category": "Sports and athletes",
+      "channel_name": "Club Shay Shay",
+      "youtube_channel_url": "https://www.youtube.com/@ClubShayShay",
+      "youtube_channel_id": "UCQoxJOkwaCgyzQtiuAIDcuw",
+      "x_account": "https://x.com/ClubShayShay",
+      "x_note": "Credited by @katsuxbt.",
+      "main_niche": "Sports and athletes",
+      "typical_content_format": "Long athlete interviews (about 1.5–2.5h) plus many short segments cut from them.",
+      "why_worth_monitoring": "Athletes open up about money, careers and personal struggles; candid money confessions suit story clips.",
+      "example_videos": [
+        {
+          "title": "DeSean Jackson On LeBron, Philly, Money, Dating The Same Women As Shannon, HBCU & NFL",
+          "url": "https://www.youtube.com/watch?v=j0i2w6NDx2A",
+          "channel_confirmed": "Club Shay Shay"
+        },
+        {
+          "title": "Michael Colyar on Tupac, Katt, Jamie Foxx, Eddie Murphy, Arsenio Hall & 23 Years of Sobriety",
+          "url": "https://www.youtube.com/watch?v=DE5uq1ZchKw",
+          "channel_confirmed": "Club Shay Shay"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 4 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @katsuxbt",
+      "origin_detail": "Credited in @katsuxbt posts (via @ClubShayShay @ShannonSharpe ft. @DeSeanJackson10).",
+      "origin_evidence": [
+        "https://x.com/katsuxbt/status/2133346588265476368"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-13",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 27,
+      "category": "Sports and athletes",
+      "channel_name": "ALL THE SMOKE",
+      "youtube_channel_url": "https://www.youtube.com/@AllTheSmokeProductions",
+      "youtube_channel_id": "UC2ozVs4pg2K3uFLw6-0ayCQ",
+      "x_account": "https://x.com/allthesmokeprod",
+      "x_note": "Credited by @katsuxbt.",
+      "main_niche": "Sports and athletes",
+      "typical_content_format": "Athlete and celebrity interviews (about 45–80 min) plus live watchalongs.",
+      "why_worth_monitoring": "Unfiltered stories from athletes and entertainers, including unexpected turns.",
+      "example_videos": [
+        {
+          "title": "You've Never Seen This Side of The Rock",
+          "url": "https://www.youtube.com/watch?v=UFvWtdZGJaY",
+          "channel_confirmed": "ALL THE SMOKE"
+        },
+        {
+          "title": "Dyson Daniels' Wild NBA Take & Shedeur Gets the Last Laugh",
+          "url": "https://www.youtube.com/watch?v=gAR3voYKhvE",
+          "channel_confirmed": "ALL THE SMOKE"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 4 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @katsuxbt",
+      "origin_detail": "Credited in @katsuxbt posts (via @allthesmokeprod ft. @keyshawn).",
+      "origin_evidence": [
+        "https://x.com/katsuxbt/status/2132461275611623931"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-13",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 28,
+      "category": "Sports and athletes",
+      "channel_name": "The Draymond Green Show",
+      "youtube_channel_url": "https://www.youtube.com/@DraymondGreenShow",
+      "youtube_channel_id": "UCBNqqomXKPSWvcQDXOkRvRA",
+      "x_account": "https://x.com/DraymondShow",
+      "x_note": "Credited by @katsuxbt.",
+      "main_niche": "Sports and athletes",
+      "typical_content_format": "Player-hosted NBA show, episodes about 30–35 min, plus live reactions.",
+      "why_worth_monitoring": "Insider player perspective and reactions to NBA news; opinionated takes clip cleanly.",
+      "example_videos": [
+        {
+          "title": "Draymond Green On Steph Curry’s 47-Point Return, Jordan Poole Interaction & Scottie Barnes Record",
+          "url": "https://www.youtube.com/watch?v=KxypjTVk2p4",
+          "channel_confirmed": "The Draymond Green Show"
+        },
+        {
+          "title": "Draymond Green on Cavs’ James Harden Problem, Lakers TV Deal Collapse & Steph Curry's MVP Case",
+          "url": "https://www.youtube.com/watch?v=YrkLTGP0OW4",
+          "channel_confirmed": "The Draymond Green Show"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 9 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @katsuxbt",
+      "origin_detail": "Credited in 2 @katsuxbt posts (via @DraymondShow).",
+      "origin_evidence": [
+        "https://x.com/katsuxbt/status/2130264175788412970",
+        "https://x.com/katsuxbt/status/2130054809688711482"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-09",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 29,
+      "category": "Sports and athletes",
+      "channel_name": "Nightcap",
+      "youtube_channel_url": "https://www.youtube.com/@NightcapShow_",
+      "youtube_channel_id": "UCKnodHJpZd8UbSvAufDd3_g",
+      "x_account": "https://x.com/NightcapShow_",
+      "x_note": "Credited by @katsuxbt.",
+      "main_niche": "Sports and athletes",
+      "typical_content_format": "Nightly sports reaction streams (about 2–3h) with segments posted separately (about 10–40 min).",
+      "why_worth_monitoring": "Former athletes react candidly to games and athlete news, with emotional and funny moments.",
+      "example_videos": [
+        {
+          "title": "Unc is STUNNED by Deontay Wilder saying Tyson Fury fight ruined his life | Nightcap",
+          "url": "https://www.youtube.com/watch?v=g9xoROfTI70",
+          "channel_confirmed": "Nightcap"
+        },
+        {
+          "title": "Ocho TELLS Chris Paul & Russell Westbrook they can’t guard him in any sport | Nightcap",
+          "url": "https://www.youtube.com/watch?v=cxEcvJnzJs0",
+          "channel_confirmed": "Nightcap"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in 1–2 days to 18 Dec 2026 (nightly streams plus segments).",
+      "long_form_regularly": true,
+      "origin": "Clipped by @katsuxbt",
+      "origin_detail": "Credited in @katsuxbt posts (via @NightcapShow_).",
+      "origin_evidence": [
+        "https://x.com/katsuxbt/status/2130015555688284347"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-17",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 30,
+      "category": "Sports and athletes",
+      "channel_name": "The Old Man and The Three",
+      "youtube_channel_url": "https://www.youtube.com/@OLDMANANDTHREE",
+      "youtube_channel_id": "UCbPY1Efha9VPRBYW2x1M16A",
+      "x_account": "https://x.com/OldManAndThree",
+      "x_note": "Credited by @katsuxbt.",
+      "main_niche": "Sports and athletes",
+      "typical_content_format": "NBA conversations with players and guests, full episodes about 40–85 min plus shorter segments.",
+      "why_worth_monitoring": "Players tell locker-room and career stories in relaxed conversation.",
+      "example_videos": [
+        {
+          "title": "Yaxel, E-40 & Gabby Williams On Representing The Bay",
+          "url": "https://www.youtube.com/watch?v=40fkg9ZqUZ0",
+          "channel_confirmed": "The Old Man and The Three"
+        },
+        {
+          "title": "Jose Alvarado & Tracy Morgan Were Made For New York",
+          "url": "https://www.youtube.com/watch?v=C5ZFlL_VECg",
+          "channel_confirmed": "The Old Man and The Three"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 15 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @katsuxbt",
+      "origin_detail": "Credited in @katsuxbt posts (via @OldManAndThree ft. @paytonpritch3).",
+      "origin_evidence": [
+        "https://x.com/katsuxbt/status/2130631092407583100"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-03",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 31,
+      "category": "Sports and athletes",
+      "channel_name": "Nothing Silent Podcast",
+      "youtube_channel_url": "https://www.youtube.com/@NothingSilentPodcast",
+      "youtube_channel_id": "UCsRf2GWUEUWFJqP3vxy94Jg",
+      "x_account": "None verified",
+      "x_note": "No official X account verified.",
+      "main_niche": "Sports and athletes",
+      "typical_content_format": "Athlete interview podcast, episodes about 30–40 min.",
+      "why_worth_monitoring": "Athletes talk openly about money and careers, e.g. Tyrese Haliburton on appearance fees.",
+      "example_videos": [
+        {
+          "title": "Ep. #2 Tyrese Haliburton: The Biggest Misconception About Me | Nothing Silent Podcast",
+          "url": "https://www.youtube.com/watch?v=7r5KXDVt7NQ",
+          "channel_confirmed": "Nothing Silent Podcast"
+        },
+        {
+          "title": "Jeff Teague: From NBA Champion to Podcast King on Nothing Silent",
+          "url": "https://www.youtube.com/watch?v=-d5YHyh8u4k",
+          "channel_confirmed": "Nothing Silent Podcast"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads over 30 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @katsuxbt",
+      "origin_detail": "Named in the pinned @katsuxbt post (via Nothing Silent Podcast, ft. @Hali).",
+      "origin_evidence": [
+        "https://x.com/katsuxbt/status/2122808306226135404"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-11-18",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 32,
+      "category": "Sports and athletes",
+      "channel_name": "Truth Hurts with Paul Pierce",
+      "youtube_channel_url": "https://www.youtube.com/@Truth_Hurts_Show",
+      "youtube_channel_id": "UCoo-5Pu1c1jCmNUsI_y23Pg",
+      "x_account": "https://x.com/truthhurtsshow_",
+      "x_note": "Credited by @katsuxbt.",
+      "main_niche": "Sports and athletes",
+      "typical_content_format": "NBA debate and story segments, about 8–16 min each.",
+      "why_worth_monitoring": "Heated debates and bold claims from former players; short segments already framed around conflict.",
+      "example_videos": [
+        {
+          "title": "\"I Never Felt Kobe's Wrath!\" Paul Pierce Goes Off on Kobe, Shaq & Pau Gasol!",
+          "url": "https://www.youtube.com/watch?v=FaeWUTb_v9E",
+          "channel_confirmed": "Truth Hurts with Paul Pierce"
+        },
+        {
+          "title": "\"Steph Curry Messed Up the Game!\" Paul Pierce Explains How Steph Ruined Today's NBA!",
+          "url": "https://www.youtube.com/watch?v=FNGmYyNlewA",
+          "channel_confirmed": "Truth Hurts with Paul Pierce"
+        }
+      ],
+      "long_form": "Partly. Frequent uploads (about 15 in the 4 days to 18 Dec 2026) but recent uploads are 8–16 min segments rather than full-length episodes.",
+      "long_form_regularly": false,
+      "origin": "Clipped by @katsuxbt",
+      "origin_detail": "Credited in @katsuxbt posts (via @truthhurtsshow_ ft. @paulpierce34).",
+      "origin_evidence": [
+        "https://x.com/katsuxbt/status/2132977128702681408"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-14",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 33,
+      "category": "Sports and athletes",
+      "channel_name": "Read The Room Show (Kyle Kuzma)",
+      "youtube_channel_url": "https://www.youtube.com/@ReadTheRoomWithKuz",
+      "youtube_channel_id": "UCM19lRV9hHZ-RtFVPUMU7CQ",
+      "x_account": "https://x.com/readtheroomshow",
+      "x_note": "Credited by @katsuxbt.",
+      "main_niche": "Sports and athletes",
+      "typical_content_format": "Interview podcast, typically about 1–1.5h, plus short clips.",
+      "why_worth_monitoring": "Money, investing and culture conversations with athletes and business guests.",
+      "example_videos": [
+        {
+          "title": "The $50B Drug Empire You Didn’t Know Existed (And How Your Favorite NBA Player Is Involved)",
+          "url": "https://www.youtube.com/watch?v=GtXS3GA56WE",
+          "channel_confirmed": "Read The Room Show"
+        },
+        {
+          "title": "Kyle Kuzma Breaks Down Why KD Is The Best Investor & Why The Moon Landing Was “Fake”",
+          "url": "https://www.youtube.com/watch?v=iir4Dq0IPEQ",
+          "channel_confirmed": "Read The Room Show"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 8 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @katsuxbt",
+      "origin_detail": "Credited in 2 @katsuxbt posts (via @readtheroomshow ft. @kylekuzma).",
+      "origin_evidence": [
+        "https://x.com/katsuxbt/status/2131870211276148972",
+        "https://x.com/katsuxbt/status/2131422235982442513"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-09",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 34,
+      "category": "Psychology and human behaviour",
+      "channel_name": "Huberman Lab (Andrew Huberman)",
+      "youtube_channel_url": "https://www.youtube.com/@hubermanlab",
+      "youtube_channel_id": "UC2D2CMWXMOVWx7giW1n3LIg",
+      "x_account": "https://x.com/hubermanlab",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "Psychology and human behaviour",
+      "typical_content_format": "Science podcast: full guest episodes about 2–2.5h and Essentials episodes about 35 min.",
+      "why_worth_monitoring": "Clear explanations of behaviour, motivation and habits that translate into practical standalone clips.",
+      "example_videos": [
+        {
+          "title": "Master Focus, Learning and Creativity | Dr. Vinod Menon",
+          "url": "https://www.youtube.com/watch?v=2MVPbYbZ7ao",
+          "channel_confirmed": "Andrew Huberman"
+        },
+        {
+          "title": "Maximize Whole-Body Health & Vigor with Science | Dr. Daniel Lieberman",
+          "url": "https://www.youtube.com/watch?v=FKK-gwyFvz8",
+          "channel_confirmed": "Andrew Huberman"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads over 22 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar psychology source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-11-25",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 35,
+      "category": "Psychology and human behaviour",
+      "channel_name": "Modern Wisdom (Chris Williamson)",
+      "youtube_channel_url": "https://www.youtube.com/@ChrisWillx",
+      "youtube_channel_id": "UCIaH-gZIVC432YRjNVvnyCA",
+      "x_account": "https://x.com/ChrisWillx",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "Psychology and human behaviour",
+      "typical_content_format": "Long-form interviews, typically 1–2h, plus short clips.",
+      "why_worth_monitoring": "Guests discuss psychology, ambition and relationships, often with candid personal reflections.",
+      "example_videos": [
+        {
+          "title": "“I Spent 80 Years at War With Myself” - Sylvester Stallone",
+          "url": "https://www.youtube.com/watch?v=3DJrWfBP6vM",
+          "channel_confirmed": "Chris Williamson"
+        },
+        {
+          "title": "What Real Therapy Sessions With Incels Reveal - Dr Andrew Thomas & George TinMen",
+          "url": "https://www.youtube.com/watch?v=ZOz62hcZ_qA",
+          "channel_confirmed": "Chris Williamson"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 5 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar psychology source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-13",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 36,
+      "category": "Psychology and human behaviour",
+      "channel_name": "Daily Stoic",
+      "youtube_channel_url": "https://www.youtube.com/@DailyStoic",
+      "youtube_channel_id": "UCkUaT0T03TJvafYkfATM2Ag",
+      "x_account": "https://x.com/dailystoic",
+      "x_note": "Credited by @yonann.",
+      "main_niche": "Psychology and human behaviour",
+      "typical_content_format": "Stoicism lessons (short) and podcast interviews (about 30–60 min).",
+      "why_worth_monitoring": "Life lessons and setbacks told by guests; reflective moments that work as standalone clips.",
+      "example_videos": [
+        {
+          "title": "Matthew McConaughey: The Art of Living a Meaningful Life",
+          "url": "https://www.youtube.com/watch?v=y1_VXQrOos4",
+          "channel_confirmed": "Daily Stoic"
+        },
+        {
+          "title": "How Do You Rebuild a Life You Burned Down | A.J. Daulerio",
+          "url": "https://www.youtube.com/watch?v=IQcMbsbrrTE",
+          "channel_confirmed": "Daily Stoic"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 3 days to 18 Dec 2026, mixing short lessons and longer interviews.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in a @yonann post (ft. @edhelms @dailystoic).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2087872459160633383"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-15",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 37,
+      "category": "Psychology and human behaviour",
+      "channel_name": "Jay Shetty Podcast (On Purpose)",
+      "youtube_channel_url": "https://www.youtube.com/@JayShettyPodcast.",
+      "youtube_channel_id": "UCbk_QsfaFZG6PdQeCvaYXJQ",
+      "x_account": "https://x.com/jayshetty",
+      "x_note": "Host account verified on X.",
+      "main_niche": "Psychology and human behaviour",
+      "typical_content_format": "Interviews on mindset, relationships and wellbeing, typically about 50–60 min.",
+      "why_worth_monitoring": "Emotional personal stories from celebrities and experts.",
+      "example_videos": [
+        {
+          "title": "Shawn Mendes: If You Feel Lost Right Now, Watch This",
+          "url": "https://www.youtube.com/watch?v=xiEJMT-fN44",
+          "channel_confirmed": "Jay Shetty Podcast"
+        },
+        {
+          "title": "Liam Payne Laughed: \"You're Acting Like This Is the Last Time You're Ever to See Me Again\"",
+          "url": "https://www.youtube.com/watch?v=3O_iSrCURqQ",
+          "channel_confirmed": "Jay Shetty Podcast"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 5 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar psychology source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-13",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 38,
+      "category": "Psychology and human behaviour",
+      "channel_name": "The Mel Robbins Podcast",
+      "youtube_channel_url": "https://www.youtube.com/@melrobbins",
+      "youtube_channel_id": "UCk2U-Oqn7RXf-ydPqfSxG5g",
+      "x_account": "https://x.com/melrobbins",
+      "x_note": "Host account verified on X (profile says not currently active).",
+      "main_niche": "Psychology and human behaviour",
+      "typical_content_format": "Advice and expert interviews, typically about 45–70 min.",
+      "why_worth_monitoring": "Practical behaviour-change advice and expert insights.",
+      "example_videos": [
+        {
+          "title": "The Best Expert Advice You’ll Ever Hear: 7 Lessons to Feel Better, Look Better, and Live Better",
+          "url": "https://www.youtube.com/watch?v=4nk4pOmAuAg",
+          "channel_confirmed": "Mel Robbins"
+        },
+        {
+          "title": "#1 Brain Scientist: How to Activate 100% of Your Brain and Change Your Experience of Life",
+          "url": "https://www.youtube.com/watch?v=qyA5_uVIEy0",
+          "channel_confirmed": "Mel Robbins"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 10 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar psychology source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-08",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 39,
+      "category": "Psychology and human behaviour",
+      "channel_name": "Hidden Brain",
+      "youtube_channel_url": "https://www.youtube.com/@HiddenBrain",
+      "youtube_channel_id": "UCgjZeiV0Ks3Shx8xPgvm7pQ",
+      "x_account": "https://x.com/HiddenBrain",
+      "x_note": "Verified on X.",
+      "main_niche": "Psychology and human behaviour",
+      "typical_content_format": "Narrative behavioural-science episodes, typically 10–25 min on YouTube.",
+      "why_worth_monitoring": "Surprising findings about human behaviour told as stories.",
+      "example_videos": [
+        {
+          "title": "Doctors Faked Knee Surgery. Patients Got Better.",
+          "url": "https://www.youtube.com/watch?v=B_bIq8sFIV8",
+          "channel_confirmed": "Hidden Brain"
+        },
+        {
+          "title": "The Lie You Tell Every Day",
+          "url": "https://www.youtube.com/watch?v=iI3sfdYhGqY",
+          "channel_confirmed": "Hidden Brain"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 17 days to 18 Dec 2026; many YouTube uploads are under 20 min.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar psychology source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-01",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 40,
+      "category": "Entertainment and culture",
+      "channel_name": "Variety",
+      "youtube_channel_url": "https://www.youtube.com/@variety",
+      "youtube_channel_id": "UCgRQHK8Ttr1j9xCEpCAlgbQ",
+      "x_account": "https://x.com/Variety",
+      "x_note": "Credited by @yonann.",
+      "main_niche": "Entertainment and culture",
+      "typical_content_format": "Interview series such as Actors on Actors and Directors on Directors, typically 30–45 min.",
+      "why_worth_monitoring": "Actors and directors trade behind-the-scenes stories and opinions; a top @yonann source.",
+      "example_videos": [
+        {
+          "title": "Greta Gerwig & Lord and Miller | Directors on Directors",
+          "url": "https://www.youtube.com/watch?v=nPtC4NfHx-o",
+          "channel_confirmed": "Variety"
+        },
+        {
+          "title": "Lance Oppenheim & Denis Villeneuve | Directors on Directors",
+          "url": "https://www.youtube.com/watch?v=HWVZrCTIW3o",
+          "channel_confirmed": "Variety"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 5 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 12 @yonann posts (e.g. ft. Matt Damon @Variety, ft. @TheSlyStallone @Variety).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2130079910421262462",
+        "https://x.com/yonann/status/2130072612457922581"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-13",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 41,
+      "category": "Entertainment and culture",
+      "channel_name": "Team Coco (Conan O'Brien Needs a Friend)",
+      "youtube_channel_url": "https://www.youtube.com/@TeamCoco",
+      "youtube_channel_id": "UCi7GJNg51C3jgmYTUwqoUXA",
+      "x_account": "https://x.com/TeamCoco",
+      "x_note": "Credited by @yonann.",
+      "main_niche": "Entertainment and culture",
+      "typical_content_format": "Comedy podcast full episodes (about 35–75 min) plus segments and live shows.",
+      "why_worth_monitoring": "Celebrities tell funny, personal stories in relaxed conversation.",
+      "example_videos": [
+        {
+          "title": "Andy Richter Returns (Full Episode) | Conan O'Brien Needs A Friend",
+          "url": "https://www.youtube.com/watch?v=lBDylYtg8ck",
+          "channel_confirmed": "Team Coco"
+        },
+        {
+          "title": "Into the Duneiverse! | Bley's Arcade",
+          "url": "https://www.youtube.com/watch?v=Ut0JKTJF3mk",
+          "channel_confirmed": "Team Coco"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 7 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 4 @yonann posts (e.g. ft. Michael Douglas | @TeamCoco).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2114765751609377222",
+        "https://x.com/yonann/status/2114727211827712361"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-11",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 42,
+      "category": "Entertainment and culture",
+      "channel_name": "Armchair Expert with Dax Shepard",
+      "youtube_channel_url": "https://www.youtube.com/@armchairexpertpod",
+      "youtube_channel_id": "UClKP53RewJWK5s5WtLSg7Dg",
+      "x_account": "https://x.com/ArmchairExpPod",
+      "x_note": "Credited by @yonann.",
+      "main_niche": "Entertainment and culture",
+      "typical_content_format": "Long-form celebrity and expert interviews, typically about 1.5–2.5h.",
+      "why_worth_monitoring": "Candid conversations about money, fame and personal struggles.",
+      "example_videos": [
+        {
+          "title": "Ina Garten | Armchair Expert with Dax Shepard",
+          "url": "https://www.youtube.com/watch?v=ETNYoqaVLCU",
+          "channel_confirmed": "Armchair Expert with Dax Shepard"
+        },
+        {
+          "title": "Armchair Expert Holiday Spectacular 2026 | Armchair Expert with Dax Shepard",
+          "url": "https://www.youtube.com/watch?v=skA0gMBSgig",
+          "channel_confirmed": "Armchair Expert with Dax Shepard"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 4 days to 18 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 4 @yonann posts (ft. Edward Norton, ft. @Sethrogen @ArmchairExpPod).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2087988811443654736",
+        "https://x.com/yonann/status/2087972705211744640"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-14",
+        "newest": "2026-12-18"
+      }
+    },
+    {
+      "id": 43,
+      "category": "Entertainment and culture",
+      "channel_name": "Inside of You with Michael Rosenbaum",
+      "youtube_channel_url": "https://www.youtube.com/@InsideOfYouPodcast",
+      "youtube_channel_id": "UCvsIlofcT7DF3Kk8pz9yFfw",
+      "x_account": "https://x.com/insideofyoupod",
+      "x_note": "Linked from the YouTube channel page; @yonann credits host @michaelrosenbum.",
+      "main_niche": "Entertainment and culture",
+      "typical_content_format": "Actor interview podcast, typically about 1–1.5h.",
+      "why_worth_monitoring": "Actors share career struggles, behind-the-scenes stories and personal challenges.",
+      "example_videos": [
+        {
+          "title": "JOE PANTOLIANO: THE SOPRANOS, Addiction Created Roof Falls & the Gangster His Mom Lied About",
+          "url": "https://www.youtube.com/watch?v=0Yxzg3dtuEQ",
+          "channel_confirmed": "Inside of You with Michael Rosenbaum"
+        },
+        {
+          "title": "JOSH HOLLOWAY: Quitting Before LOST, The Storm He Almost Didn't Escape From & Catching HARRISON FORD",
+          "url": "https://www.youtube.com/watch?v=oadLDdZZXfY",
+          "channel_confirmed": "Inside of You with Michael Rosenbaum"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads over 98 days to 15 Dec 2026 (roughly weekly); episodes about 1–1.5h.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 3 @yonann posts (e.g. ft. Bob Odenkirk @michaelrosenbum).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2088269914243059743",
+        "https://x.com/yonann/status/2088237488913437103"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-09-08",
+        "newest": "2026-12-15"
+      }
+    },
+    {
+      "id": 44,
+      "category": "Entertainment and culture",
+      "channel_name": "Wildmen Podcast",
+      "youtube_channel_url": "https://www.youtube.com/@WildmenPodcast",
+      "youtube_channel_id": "UC9ZcTdkvgmdP5Vm0EWxsmkw",
+      "x_account": "https://x.com/WildmenPodcast",
+      "x_note": "Credited by @yonann.",
+      "main_niche": "Entertainment and culture",
+      "typical_content_format": "Casual celebrity interview podcast, typically about 1–1.5h.",
+      "why_worth_monitoring": "Relaxed conversations with actors and creators with funny, candid moments.",
+      "example_videos": [
+        {
+          "title": "Dylan Sprouse and Brendan Columbus Aren’t Media Trained",
+          "url": "https://www.youtube.com/watch?v=aIqYTSYHz2A",
+          "channel_confirmed": "Wildmen Podcast"
+        },
+        {
+          "title": "Asa Butterfield and Dylan Finally Become Real Life Friends",
+          "url": "https://www.youtube.com/watch?v=qFnTZnL_ApE",
+          "channel_confirmed": "Wildmen Podcast"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 11 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 3 @yonann posts (ft. @colesprouse @WildmenPodcast).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2125231462723334356",
+        "https://x.com/yonann/status/2125211078359748775"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-06",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 45,
+      "category": "Entertainment and culture",
+      "channel_name": "First We Feast (Hot Ones)",
+      "youtube_channel_url": "https://www.youtube.com/@FirstWeFeast",
+      "youtube_channel_id": "UCPD_bxCRGpmmeQcbe2kpPaA",
+      "x_account": "https://x.com/firstwefeast",
+      "x_note": "Linked from the YouTube channel page and verified on X.",
+      "main_niche": "Entertainment and culture",
+      "typical_content_format": "Celebrity interview shows (Hot Ones), typically 20–30 min.",
+      "why_worth_monitoring": "Celebrities answer questions in a playful format, producing spontaneous stories.",
+      "example_videos": [
+        {
+          "title": "Javier Bardem Rocks Out While Eating Spicy Wings | Hot Ones",
+          "url": "https://www.youtube.com/watch?v=tzFSaK-4oOQ",
+          "channel_confirmed": "First We Feast"
+        },
+        {
+          "title": "Ethan Hawke Decks the Halls For the Hot Ones Holiday Extravaganza | Hot Ones",
+          "url": "https://www.youtube.com/watch?v=VaFMMbg3jw0",
+          "channel_confirmed": "First We Feast"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 4 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar entertainment source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-13",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 46,
+      "category": "Interesting interviews and conversations",
+      "channel_name": "60 Minutes",
+      "youtube_channel_url": "https://www.youtube.com/@60minutes",
+      "youtube_channel_id": "UCsN32BtMd0IoByjJRNF12cw",
+      "x_account": "https://x.com/60Minutes",
+      "x_note": "Credited by @katsuxbt.",
+      "main_niche": "Interesting interviews and conversations",
+      "typical_content_format": "News-magazine broadcasts (about 45 min) and extended interviews (up to about 80–90 min).",
+      "why_worth_monitoring": "High-profile interviews with pointed questions and revealing answers.",
+      "example_videos": [
+        {
+          "title": "Dario Amodei; Cocaine Wars; The Louvre Lift | 60 Minutes Full Broadcast",
+          "url": "https://www.youtube.com/watch?v=LouMWXf4ZwQ",
+          "channel_confirmed": "60 Minutes"
+        },
+        {
+          "title": "Extended Interview: Anthropic CEO Dario Amodei",
+          "url": "https://www.youtube.com/watch?v=drOg1MMECHI",
+          "channel_confirmed": "60 Minutes"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 3 days to 17 Dec 2026, mixing full broadcasts, segments and extended interviews.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @katsuxbt",
+      "origin_detail": "Credited in a @katsuxbt post (via @60Minutes).",
+      "origin_evidence": [
+        "https://x.com/katsuxbt/status/2129911607061106869"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-14",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 47,
+      "category": "Interesting interviews and conversations",
+      "channel_name": "GQ",
+      "youtube_channel_url": "https://www.youtube.com/@GQVideos",
+      "youtube_channel_id": "UCsEukrAd64fqA7FjwkmZ_Dw",
+      "x_account": "https://x.com/GQMagazine",
+      "x_note": "Credited by @yonann as @GQMagazine.",
+      "main_niche": "Interesting interviews and conversations",
+      "typical_content_format": "Celebrity interview formats and breakdown videos, typically 10–40 min.",
+      "why_worth_monitoring": "Celebrities break down their careers and iconic work with anecdotes.",
+      "example_videos": [
+        {
+          "title": "Hans Zimmer Breaks Down His Most Iconic Scores",
+          "url": "https://www.youtube.com/watch?v=q02sZYTlJqY",
+          "channel_confirmed": "GQ"
+        },
+        {
+          "title": "Owen Wilson Breaks Down His Most Iconic Characters",
+          "url": "https://www.youtube.com/watch?v=D1b8xaKAJ5M",
+          "channel_confirmed": "GQ"
+        }
+      ],
+      "long_form": "Partly. About 15 uploads over 22 days to 17 Dec 2026; a mix of short formats and 25–40 min interviews.",
+      "long_form_regularly": false,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in a @yonann post (ft. Michael Douglas | @GQMagazine).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2115875326060614111"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-11-25",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 48,
+      "category": "Interesting interviews and conversations",
+      "channel_name": "Esquire",
+      "youtube_channel_url": "https://www.youtube.com/@esquire",
+      "youtube_channel_id": "UCLPVHOw25Eu8CCKTxL5TgCA",
+      "x_account": "https://x.com/esquire",
+      "x_note": "@yonann credited @EsquireUK for a Robert Pattinson clip; the US Esquire account is the one verified here.",
+      "main_niche": "Interesting interviews and conversations",
+      "typical_content_format": "Interview series such as What I've Learned, typically 30–45 min.",
+      "why_worth_monitoring": "Reflective career and life lessons from well-known figures.",
+      "example_videos": [
+        {
+          "title": "Michael Bublé on Christmas Music, “SNL” & Performing for Pope Leo | What I’ve Learned | Esquire",
+          "url": "https://www.youtube.com/watch?v=5t5Eeni6jck",
+          "channel_confirmed": "Esquire"
+        },
+        {
+          "title": "Owen Wilson Talks Wes Anderson, “Rushmore” & Robert De Niro | What I’ve Learned | Esquire",
+          "url": "https://www.youtube.com/watch?v=cKHpkLSizOg",
+          "channel_confirmed": "Esquire"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads in the 7 days to 16 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in a @yonann post (ft. @EsquireUK).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2131456985216569618"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-09",
+        "newest": "2026-12-16"
+      }
+    },
+    {
+      "id": 49,
+      "category": "Interesting interviews and conversations",
+      "channel_name": "WIRED",
+      "youtube_channel_url": "https://www.youtube.com/@WIRED",
+      "youtube_channel_id": "UCftwRNsjfRo08xYE31tkiyw",
+      "x_account": "https://x.com/WIRED",
+      "x_note": "Credited by @yonann.",
+      "main_niche": "Interesting interviews and conversations",
+      "typical_content_format": "Interview and explainer formats, typically 8–40 min.",
+      "why_worth_monitoring": "Celebrities and experts explain or react to topics; some formats are short by design.",
+      "example_videos": [
+        {
+          "title": "Mathematician Fact Checks Math Slop",
+          "url": "https://www.youtube.com/watch?v=oXChD2e4Dmo",
+          "channel_confirmed": "WIRED"
+        },
+        {
+          "title": "Professor Fact Checks Ancient Rome Slop",
+          "url": "https://www.youtube.com/watch?v=Jw0S_FzPZn8",
+          "channel_confirmed": "WIRED"
+        }
+      ],
+      "long_form": "Partly. About 15 uploads in the 13 days to 17 Dec 2026; many uploads are under 20 min.",
+      "long_form_regularly": false,
+      "origin": "Clipped by @yonann",
+      "origin_detail": "Credited in 2 @yonann posts (Alan Ritchson @WIRED).",
+      "origin_evidence": [
+        "https://x.com/yonann/status/2130722645528232071",
+        "https://x.com/yonann/status/2130715698578010535"
+      ],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-12-04",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 50,
+      "category": "Interesting interviews and conversations",
+      "channel_name": "The Joe Rogan Experience (PowerfulJRE)",
+      "youtube_channel_url": "https://www.youtube.com/@joerogan",
+      "youtube_channel_id": "UCzQUP1qoWDoEbmsQxvdjxgQ",
+      "x_account": "https://x.com/joerogan",
+      "x_note": "Host account verified on X.",
+      "main_niche": "Interesting interviews and conversations",
+      "typical_content_format": "Very long conversations, typically 2–3h.",
+      "why_worth_monitoring": "Wide range of guests with candid, unscripted stories.",
+      "example_videos": [
+        {
+          "title": "Joe Rogan Experience #2596 - William Shatner",
+          "url": "https://www.youtube.com/watch?v=pnnw0oOLBJU",
+          "channel_confirmed": "PowerfulJRE"
+        },
+        {
+          "title": "Joe Rogan Experience #2598 - Dave Smith",
+          "url": "https://www.youtube.com/watch?v=0TmGbz-qYeo",
+          "channel_confirmed": "PowerfulJRE"
+        }
+      ],
+      "long_form": "Yes. About 15 uploads over 23 days to 17 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar interview source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-11-24",
+        "newest": "2026-12-17"
+      }
+    },
+    {
+      "id": 51,
+      "category": "Interesting interviews and conversations",
+      "channel_name": "Talks at Google",
+      "youtube_channel_url": "https://www.youtube.com/@talksatgoogle",
+      "youtube_channel_id": "UCbmNph6atAoGfqLoCL_duAg",
+      "x_account": "https://x.com/talksatgoogle",
+      "x_note": "Verified on X.",
+      "main_niche": "Interesting interviews and conversations",
+      "typical_content_format": "Author and speaker talks with Q&A, typically 30–60 min.",
+      "why_worth_monitoring": "Authors, founders and creators discuss their work and stories.",
+      "example_videos": [
+        {
+          "title": "Founding M.M.LaFleur & Leading with Compassion | Sarah LaFleur | Talks at Google",
+          "url": "https://www.youtube.com/watch?v=I3zR0GJtbIE",
+          "channel_confirmed": "Talks at Google"
+        },
+        {
+          "title": "R.L. Stine | Goosebumps & Beyond | Talks at Google",
+          "url": "https://www.youtube.com/watch?v=50TiXjkXdAY",
+          "channel_confirmed": "Talks at Google"
+        }
+      ],
+      "long_form": "Yes, but irregular. 15 uploads in the channel feed span 15 May to 16 Dec 2026.",
+      "long_form_regularly": true,
+      "origin": "Expanded high-signal source",
+      "origin_detail": "Similar interview source.",
+      "origin_evidence": [],
+      "upload_feed_check": {
+        "recent_feed_items": 15,
+        "oldest": "2026-05-15",
+        "newest": "2026-12-16"
+      }
+    }
+  ]
+}

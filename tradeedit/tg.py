@@ -22,9 +22,19 @@ def _post(url, tries=4, **kw):
 def api(method, **params):
     return _post(f"{_base()}/{method}", json=params, timeout=60).json()
 
-def send_message(chat_id, text):
-    for i in range(0, len(text), 4000):
-        api("sendMessage", chat_id=chat_id, text=text[i:i + 4000], disable_web_page_preview=True)
+def send_message(chat_id, text, reply_markup=None):
+    chunks = [text[i:i + 4000] for i in range(0, len(text), 4000)] or [""]
+    for idx, ch in enumerate(chunks):
+        params = {"chat_id": chat_id, "text": ch, "disable_web_page_preview": True}
+        if reply_markup is not None and idx == len(chunks) - 1:
+            params["reply_markup"] = reply_markup
+        api("sendMessage", **params)
+
+def answer_callback_query(callback_query_id, text=None):
+    params = {"callback_query_id": callback_query_id}
+    if text:
+        params["text"] = text[:180]
+    return api("answerCallbackQuery", **params)
 
 def send_video(chat_id, path, caption=None, width=None, height=None):
     with open(path, "rb") as f:
@@ -36,7 +46,7 @@ def send_document(chat_id, path, caption=None):
         return _post(f"{_base()}/sendDocument", data={"chat_id": chat_id, "caption": (caption or "")[:1000]}, files={"document": f}, timeout=300).json()
 
 def get_updates(offset=None, timeout=0):
-    return _post(f"{_base()}/getUpdates", json={"timeout": timeout, "allowed_updates": ["message"], **({"offset": offset} if offset else {})}, timeout=timeout + 30).json()
+    return _post(f"{_base()}/getUpdates", json={"timeout": timeout, "allowed_updates": ["message", "callback_query"], **({"offset": offset} if offset else {})}, timeout=timeout + 30).json()
 
 def download_file(file_id, dest):
     info = api("getFile", file_id=file_id)

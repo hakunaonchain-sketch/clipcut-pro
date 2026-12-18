@@ -1,26 +1,69 @@
-# ClipCut Pro: trading edit bot
+# ClipCut Pro: Trading Edit Bot + Automated Clipping Engine
 
-A private Telegram bot (runs on GitHub Actions, polls every ~5 min) that turns a crypto trade screen recording into a finished **16:9, 1920x1080, 30 fps** edit for X.
+A private Telegram bot combining two integrated engines in one repository:
+1. **`tradeedit/` — Crypto Trading Edit Bot** (preserved untouched): turns trade screen recordings / VODs into 16:9 1080p X edits with OCR-verified PnL cards, speed ramps, and audio mastering.
+2. **`clipengine/` — Automated Podcast & Interview Clipping Engine**: multi-input ingestion, Groq Whisper word-level transcription, 12-criterion moment detection, 0–100 editorial ranking, 16:9 FFmpeg video clipping with editable/removable subtitles & previews, 3 independent X caption engines + separate TikTok/YouTube Shorts copy generator, compliant YouTube source monitoring (51 verified seed channels), and a human-in-the-loop Daily Clipping Digest.
 
-## What you send
-- a video file under 20 MB (Telegram's bot download limit), or
-- a Google Drive link (anyone with the link) for bigger files, or
-- a Twitch VOD / X / YouTube link with `from=HH:MM:SS to=HH:MM:SS` (only that section is downloaded)
+---
 
-Options: `streamer=@handle` (credit line `ft. @handle` + caption name), `coin=TICKER`, `from=` / `to=`. `/help` lists everything.
+## Dependencies & Environment Variables
 
-## Pipeline (`tradeedit/`)
-1. `pipeline.to_cfr`: trim, convert to constant 30 fps (fills dropped-frame gaps), 1920x1080. Non-16:9 sources are fitted on a blurred 16:9 background and the bot says so.
-2. `ocr.py`: finds the Bought / Sold / Holding / PnL row with tesseract, tracks it, reads every value 4 ways every 0.25 s. A frame counts only when PnL = Sold + Holding - Bought holds on its own reads, and a value counts only when it holds on 2 consecutive samples. An undotted read is dotted only from a neighbour's dotted read or when exactly one dot placement satisfies the identity. Events: buy, peak (highest stable PnL before the sell), sell (first stable post-sell state, partial fills skipped), PnL and holding at the sell. Gemini vision re-reads the crop at each event frame when `GEMINI_API_KEY` is set.
-3. If a reading is doubtful (vision disagrees, an inserted dot with no vision check, or no coin name), the bot sends the crop + numbers and waits for `ok` or corrections like `buy=220.2 pnl=524.4`.
-4. `transcribe.py`: Groq Whisper (local faster-whisper fallback).
-5. `plan.py`: window around the trade; all speech and every number moment at 1x, dead stretches speed-ramped 2-8x; hook banner; eased zooms; step badges at the frames the numbers were read; captions (2-3 words, yellow key word); outro card. Loss trades are framed as risk management ("CUTS $X FAST", "LOSS CAPPED AT ..."), never as a win.
-6. `compose.py` renders the frames; `audio.py` synthesises original SFX + music, ducks the music under the uncut voice and normalises to -14 LUFS.
-7. `qc.py`: 1920x1080, 30 fps, -14 LUFS +-1, no black frames, contact sheet (+ vision check), every card number traced to an OCR read or your confirmation.
-8. `caption.py`: `<Streamer> says <claim>` (no period, hashtags, emoji or CTA) + 2-4 quotes verified word for word against the transcript.
+### System Dependencies
+- **Python 3.12+**
+- **`ffmpeg` & `ffprobe`** (with `libx264`, `aac`, `libmp3lame`, and `libass` for subtitle burn-in)
+- **`yt-dlp`** (installed via pip, used for YouTube ingestion up to 1080p native 16:9)
+- **`tesseract-ocr`** (required by `tradeedit/` OCR)
 
-## Secrets
-TELEGRAM_BOT_TOKEN, ALLOWED_USER_ID, CLAIM_CODE, STORE_KEY, GROQ_API_KEY, GEMINI_API_KEY, optional YT_COOKIES (cookies.txt text, for YouTube bot checks).
+### Python Dependencies (`requirements.txt`)
+`requests`, `yt-dlp`, `gdown==6.5.2`, `opencv-python-headless`, `numpy`, `scipy`, `pillow`, `cryptography`, `faster-whisper`, `pytest`.
 
-## Self-test
-Actions, Run workflow: `test_url` + `test_opts` (e.g. `from=0:05:20 to=0:05:55 coin=ONBOARD streamer=@degen_lotus ok`); outputs are uploaded as the `selftest-out` artifact.
+### Secrets / Environment Variables
+| Variable | Required for | Notes |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot | BotFather token |
+| `ALLOWED_USER_ID` | Telegram auth | Private owner Telegram user ID |
+| `GROQ_API_KEY` | Transcription + moment detection + captions | Uses Groq `whisper-large-v3` & `llama-3.3-70b-versatile` |
+| `YT_COOKIES` | Optional | Netscape `cookies.txt` text for YouTube bot checks |
+| `YOUTUBE_API_KEY` | Optional | Official YouTube Data API v3 for exact duration checks in `monitor.py` |
+| `MAX_CONCURRENT_JOBS` | Optional (default `1`) | Bounded worker pool concurrency for `ClipJobQueue` |
+| `CLAIM_CODE`, `STORE_KEY`, `GEMINI_API_KEY` | `tradeedit/` | Existing trading-edit bot secrets |
+
+---
+
+## Clipping Engine Architecture (`clipengine/`)
+
+- **`ingest.py`**: Accepts YouTube URLs (`yt-dlp` native 16:9 up to 1080p), uploaded videos, and long-form podcasts. Extracts 16 kHz mono audio, probes metadata via `ffprobe`, and splits long audio (>20 MB or >25 min) at FFmpeg `silencedetect` midpoints with exact global timestamp offsets.
+- **`transcribe.py`**: Groq Whisper `whisper-large-v3` (`timestamp_granularities=["word", "segment"]`) with graceful local `faster-whisper` fallback. Never invents timestamps or words.
+- **`moments.py`**: Evaluates all 12 editorial criteria purely on semantic/narrative substance (never loudness), enforces a Standalone Context Gate, and runs a zero-hallucination deterministic validator mapping segment/word IDs back to exact source tokens.
+- **`ranking.py`**: 0–100 Editorial Clip-Ranking System scoring 10 positive dimensions and deducting 8 explicit penalties (deterministic checks for long pauses from word gaps, incomplete sentences, weak filler openings, phrase repetition, and unresolved back-references). Returns up to Top 10 moments with plain-English explanations and an explicit disclaimer that scores measure editorial potential, not guaranteed views or virality.
+- **`cutter.py` & `subtitles.py`**: Cuts ONLY validated `Moment` timestamps with word-safe breath padding (~220–240 ms clamped to adjacent words). Preserves native 16:9 resolution up to 1080p (never upscales, never zooms/crops). Supports fast preview clips, final 1080p exports, exact word-timed SRT/ASS subtitles, subtitle editing, and subtitle removal.
+- **`caption_yonann.py`, `caption_katsuxbt.py`, `caption_hybrid.py`, `captions.py`, `caption_rules.py`**: Three independent X caption engines with a strict deterministic validator verifying every quoted string is an exact verbatim substring of the clip transcript and blocking AI clichés, emojis, and hashtags. Yonan mode generates 3 alternative hooks with strictly unchanged verbatim excerpts.
+- **`caption_shortform.py`**: Completely separate TikTok & YouTube Shorts copy generator (on-screen display text, short captions, searchable titles/descriptions, keywords, optional hashtags, 3 alternative opening hooks, suggested video title, and 2–5 word thumbnail text — zero X quote-block leakage).
+- **`queue_manager.py`**: Persistent SQLite job queue (`pending`, `running`, `awaiting_preview`, `exporting`, `done`, `failed`) with bounded worker pool, crash/stale-job recovery, error isolation, and per-job temp cleanup.
+- **`monitor.py` & `sources_seed.json`**: Compliant YouTube Atom RSS monitor pre-seeded with 51 verified channels across 8 niches, strict `video_id` duplicate suppression, Shorts filtering, niche/channel priority scoring, manual CRUD, and processing-limit guardrails (never auto-downloads).
+- **`digest.py`**: End-to-end Daily Clipping Assistant sending a clean Telegram Digest with all 8 required fields per recommendation. Strictly human-in-the-loop — zero automatic publishing.
+
+---
+
+## Telegram Commands
+
+### Clipping Engine (`clipengine/`)
+- `/clip <youtube_url>` (or upload a video/audio file captioned `/clip`) — queue for moment detection, 0–100 ranking, previews, exports & captions
+- `/queue` — view queued, running, awaiting-preview, done, and failed jobs
+- `/editsubs <job_id> <moment_idx> <text>` — edit subtitle cues (numbered lines, plain text, or SRT)
+- `/editcaption <job_id> <moment_idx> <text>` — edit the active X caption (verbatim-validated)
+- `/shortscopy <job_id> <moment_idx>` — generate TikTok & YouTube Shorts copy package
+- `/sources`, `/addsource`, `/removesource`, `/prioritize`, `/checksources` — manage & check monitored YouTube channels
+- `/digest`, `/setdigest <limit|freq|maxvideos> <N>` — run or configure the daily clipping digest
+
+Every moment card includes inline buttons for **Preview Clip**, **Export 1080p Raw**, **Export + Subtitles**, **Edit Subtitles**, **Remove Subtitles**, **Yonan / Katsu / Hybrid Style**, **Hook 1 / 2 / 3**, **Edit Caption**, and **TikTok & Shorts Copy**.
+
+### Trading Edit Bot (`tradeedit/`)
+Send a Twitch / YouTube / X / Google Drive link or video file under 20 MB with optional `from=`, `to=`, `coin=`, `streamer=` (unchanged). `/status` and `/help` work as before.
+
+---
+
+## Running Tests
+```bash
+pytest -v tests/test_clipengine.py
+```

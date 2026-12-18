@@ -1,0 +1,52 @@
+name: clipengine-source-monitor
+on:
+  workflow_dispatch:
+    inputs:
+      max_alerts:
+        description: "Max new long-form alerts per run"
+        required: false
+        default: "10"
+  # Uncomment schedule below when ready for automatic polling (respects usage & processing caps):
+  # schedule:
+  #   - cron: "0 */6 * * *"
+
+concurrency:
+  group: clipengine-source-monitor
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      ALLOWED_USER_ID: ${{ secrets.ALLOWED_USER_ID }}
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+      CLIPENGINE_DB: ${{ github.workspace }}/store/clipengine.sqlite
+      MAX_ALERTS_PER_RUN: ${{ github.event.inputs.max_alerts || '10' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load state store (data branch)
+        run: |
+          git fetch origin data:data 2>/dev/null && git worktree add store data || mkdir -p store
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - name: Install minimal dependencies
+        run: pip install -q requests
+      - name: Check monitored YouTube channels (compliant Atom RSS)
+        run: python3 -m clipengine.monitor
+      - name: Persist SQLite state (data branch)
+        if: always()
+        run: |
+          cd store
+          [ -f clipengine.sqlite ] || exit 0
+          if [ ! -d .git ] && [ ! -f .git ]; then
+            git init -q -b data
+            git remote add origin "$(git -C .. remote get-url origin)"
+          fi
+          git add clipengine.sqlite
+          git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "monitor state update" || exit 0
+          git push -q origin HEAD:data || true

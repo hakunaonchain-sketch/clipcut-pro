@@ -24,6 +24,11 @@ HELP = ("How to use ClipCut Pro\n\n"
         "streamer=@handle  use this X handle (otherwise I use the Twitch channel name)\n"
         "coin=TICKER  if I keep getting the coin wrong\n\n"
         "/status  what I'm doing right now\n/help  this message\n\n"
+        "--- Automated Podcast / Interview Clipping Engine ---\n"
+        "/clip <youtube_url>  detect standalone moments, rank 0-100, cut 16:9 previews & exports\n"
+        "/queue  view clip engine jobs\n"
+        "/sources, /addsource, /removesource, /prioritize, /checksources  manage monitored channels\n"
+        "/digest, /setdigest <limit|freq|maxvideos> <N>  daily clipping digest (human approval only)\n\n"
         "Every number on screen is read from the video, never guessed. A losing trade is shown as risk management, never as a win.")
 
 STATUS = {"started": None, "job": None, "step": None, "since": None, "queue": 0, "pending": 0}
@@ -227,6 +232,12 @@ def poll():
             with LOCK: st["current"] = None
             with LOCK: S.save(st)
     th = threading.Thread(target=worker, daemon=True); th.start()
+    clip_ctrl = None
+    try:
+        from clipengine.telegram_flow import ClipEngineTelegramController
+        clip_ctrl = ClipEngineTelegramController(tg, max_workers=int(os.environ.get("MAX_CONCURRENT_JOBS", "1")))
+    except Exception as _ce_err:
+        print("clipengine init skipped:", _ce_err)
     offset = None
     while True:
         el = (time.time() - t0) / 60
@@ -237,7 +248,20 @@ def poll():
         if not res.get("ok"): print("getUpdates:", res.get("description")); time.sleep(10); continue
         for u in res["result"]:
             offset = u["update_id"] + 1
+            cb = u.get("callback_query")
+            if cb and clip_ctrl:
+                cb_uid = str((cb.get("from") or {}).get("id", ""))
+                if _owner(st) and cb_uid == _owner(st):
+                    try: clip_ctrl.handle_callback(cb)
+                    except Exception as _e: traceback.print_exc()
+                continue
             m = u.get("message") or {}
+            if clip_ctrl and m and clip_ctrl.is_clip_message(m):
+                uid = str((m.get("from") or {}).get("id", ""))
+                if _owner(st) and uid == _owner(st):
+                    try: clip_ctrl.handle_message(m)
+                    except Exception as _e: traceback.print_exc(); tg.send_message((m.get("chat") or {}).get("id"), f"Clip engine error: {_e}")
+                    continue
             with LOCK: j = classify(st, m)
             if not j: continue
             ahead = q.qsize() + (1 if busy["job"] else 0)

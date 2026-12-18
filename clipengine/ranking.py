@@ -1,0 +1,277 @@
+"""Sophisticated 0-100 Editorial Clip-Ranking System."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from .transcribe import WordToken
+
+
+EDITORIAL_DISCLAIMER = (
+    "This 0-100 score measures editorial potential (clarity, hook, standalone context, and narrative craft), "
+    "not guaranteed views, engagement, or virality."
+)
+
+DIMENSION_WEIGHTS: Dict[str, float] = {
+    "hook_strength": 1.3,
+    "standalone_context": 1.4,
+    "emotional_engagement": 0.9,
+    "information_value": 1.1,
+    "originality": 0.9,
+    "storytelling": 1.1,
+    "audience_relevance": 0.9,
+    "shareability": 1.0,
+    "opening_strength": 0.7,
+    "ending_satisfaction": 0.7,
+}
+
+PENALTY_NAMES: Tuple[str, ...] = (
+    "incomplete_sentences",
+    "missing_context",
+    "long_pauses",
+    "repetitive_statements",
+    "weak_openings",
+    "unnecessary_introductions",
+    "depends_on_previous_footage",
+    "misleading_or_sensational_framing",
+)
+
+WEAK_OPENING_RE = re.compile(
+    r"^(?:um+|uh+|ah+|er+|so+|yeah|yep|well|anyway|anyways|basically|literally|"
+    r"welcome back|hey guys|what['’]s up|alright so|okay so|like i said)\b",
+    re.IGNORECASE,
+)
+
+UNNECESSARY_INTRO_RE = re.compile(
+    r"^(?:today we['’]re joined by|welcome to the|thanks for having me|thank you for coming on|"
+    r"before we get started|let me introduce|in this episode)\b",
+    re.IGNORECASE,
+)
+
+PREVIOUS_FOOTAGE_RE = re.compile(
+    r"\b(?:as i said earlier|like i mentioned earlier|going back to that|back to that chart|"
+    r"earlier in this video|as you saw earlier|on the screen right here|look at this slide|"
+    r"referring back to what we just watched)\b",
+    re.IGNORECASE,
+)
+
+SENSATIONAL_RE = re.compile(
+    r"\b(?:guaranteed 100x|100% guaranteed|you will definitely get rich|secret they don['’]t want you to know)\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class PenaltyItem:
+    name: str
+    points: float
+    reason: str
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "points": round(self.points, 2), "reason": self.reason}
+
+
+@dataclass
+class EditorialRankingResult:
+    editorial_score: float
+    base_score: float
+    total_penalty: float
+    score_breakdown: Dict[str, float]
+    penalties_applied: List[PenaltyItem] = field(default_factory=list)
+    score_explanation: str = ""
+    score_disclaimer: str = EDITORIAL_DISCLAIMER
+
+    def to_dict(self) -> dict:
+        return {
+            "editorial_score": round(self.editorial_score, 2),
+            "base_score": round(self.base_score, 2),
+            "total_penalty": round(self.total_penalty, 2),
+            "score_breakdown": {k: round(v, 2) for k, v in self.score_breakdown.items()},
+            "penalties_applied": [p.to_dict() for p in self.penalties_applied],
+            "score_explanation": self.score_explanation,
+            "score_disclaimer": self.score_disclaimer,
+        }
+
+
+def _clamp10(val: float) -> float:
+    return round(max(0.0, min(10.0, float(val))), 2)
+
+
+def _check_deterministic_penalties(
+    verbatim_transcript: str,
+    opening_sentence: str,
+    clip_words: Sequence[WordToken],
+    standalone_score: float,
+    semantic_flags: Optional[Dict[str, bool]] = None,
+) -> List[PenaltyItem]:
+    flags = semantic_flags or {}
+    penalties: List[PenaltyItem] = []
+    text = (verbatim_transcript or "").strip()
+    opening = (opening_sentence or text).strip()
+
+    incomplete_reasons = []
+    if text:
+        if text[0].islower():
+            incomplete_reasons.append("starts mid-sentence (lowercase start)")
+        if not text.endswith((".", "?", "!", '"', "”", "'", "’")):
+            incomplete_reasons.append("ends without closing sentence punctuation")
+    if flags.get("incomplete_sentences"):
+        incomplete_reasons.append("flagged as incomplete thought")
+    if incomplete_reasons:
+        pts = 8.0 if len(incomplete_reasons) >= 2 else 5.0
+        penalties.append(PenaltyItem("incomplete_sentences", pts, "; ".join(incomplete_reasons)))
+
+    if standalone_score < 6.5 or flags.get("missing_context"):
+        pts = 10.0 if standalone_score < 5.0 else 6.0
+        penalties.append(
+            PenaltyItem(
+                "missing_context",
+                pts,
+                f"standalone context score ({standalone_score:.1f}/10) indicates missing background",
+            )
+        )
+
+    if len(clip_words) >= 2:
+        gaps = [
+            round(clip_words[i + 1].start - clip_words[i].end, 2)
+            for i in range(len(clip_words) - 1)
+            if (clip_words[i + 1].start - clip_words[i].end) >= 1.5
+        ]
+        if gaps:
+            max_gap = max(gaps)
+            pts = 8.0 if max_gap >= 2.5 or len(gaps) >= 3 else 4.0
+            penalties.append(
+                PenaltyItem(
+                    "long_pauses",
+                    pts,
+                    f"detected {len(gaps)} long pause(s) up to {max_gap:.2f}s between spoken words",
+                )
+            )
+    elif flags.get("long_pauses"):
+        penalties.append(PenaltyItem("long_pauses", 4.0, "flagged for dead-air pauses"))
+
+    tokens = re.findall(r"[a-z0-9']+", text.lower())
+    rep_detected = False
+    rep_reason = ""
+    if len(tokens) >= 16:
+        ngrams = [tuple(tokens[i : i + 4]) for i in range(len(tokens) - 3)]
+        unique_ratio = len(set(ngrams)) / max(1, len(ngrams))
+        if unique_ratio < 0.72:
+            rep_detected = True
+            rep_reason = f"high phrase repetition (unique 4-gram ratio {unique_ratio:.2f})"
+    if flags.get("repetitive_statements") and not rep_detected:
+        rep_detected = True
+        rep_reason = "flagged for repetitive statements"
+    if rep_detected:
+        penalties.append(PenaltyItem("repetitive_statements", 6.0, rep_reason))
+
+    m_weak = WEAK_OPENING_RE.search(opening)
+    if m_weak or flags.get("weak_openings"):
+        reason = f"opens with filler '{m_weak.group(0)}'" if m_weak else "weak opening line"
+        penalties.append(PenaltyItem("weak_openings", 5.0, reason))
+
+    m_intro = UNNECESSARY_INTRO_RE.search(opening)
+    if m_intro or flags.get("unnecessary_introductions"):
+        reason = f"starts with unnecessary intro ('{m_intro.group(0)}')" if m_intro else "unnecessary introduction"
+        penalties.append(PenaltyItem("unnecessary_introductions", 6.0, reason))
+
+    m_prev = PREVIOUS_FOOTAGE_RE.search(text)
+    if m_prev or flags.get("depends_on_previous_footage"):
+        reason = f"unresolved back-reference ('{m_prev.group(0)}')" if m_prev else "depends on earlier footage"
+        penalties.append(PenaltyItem("depends_on_previous_footage", 9.0, reason))
+
+    m_sens = SENSATIONAL_RE.search(text)
+    if m_sens or flags.get("misleading_or_sensational_framing"):
+        reason = f"sensational claim ('{m_sens.group(0)}')" if m_sens else "misleading or sensational framing"
+        penalties.append(PenaltyItem("misleading_or_sensational_framing", 8.0, reason))
+
+    return penalties
+
+
+def score_moment_editorial(
+    verbatim_transcript: str,
+    opening_sentence: str,
+    standalone_score: float,
+    hook_score: float,
+    shareability_score: float,
+    clip_words: Sequence[WordToken] = (),
+    dimension_overrides: Optional[Dict[str, float]] = None,
+    semantic_penalties: Optional[Dict[str, bool]] = None,
+    matched_criteria: Sequence[str] = (),
+) -> EditorialRankingResult:
+    ov = dimension_overrides or {}
+    crit_lower = {c.lower() for c in matched_criteria}
+    text = (verbatim_transcript or "").strip()
+    opening = (opening_sentence or text).strip()
+
+    has_numbers = bool(re.search(r"\$\d|\d+%|\b\d{2,}\b", text))
+    ends_cleanly = text.endswith((".", "?", "!", '"', "”"))
+    starts_strong = bool(opening) and not WEAK_OPENING_RE.search(opening)
+
+    breakdown: Dict[str, float] = {
+        "hook_strength": _clamp10(ov.get("hook_strength", hook_score)),
+        "standalone_context": _clamp10(ov.get("standalone_context", standalone_score)),
+        "emotional_engagement": _clamp10(
+            ov.get("emotional_engagement", 7.8 if ("emotional moments" in crit_lower or "personal stories" in crit_lower) else (hook_score * 0.85))
+        ),
+        "information_value": _clamp10(
+            ov.get("information_value", 8.5 if (has_numbers or "financial insights" in crit_lower or "business lessons" in crit_lower) else (standalone_score * 0.9))
+        ),
+        "originality": _clamp10(
+            ov.get("originality", 8.2 if ("surprising revelations" in crit_lower or "unusual experiences" in crit_lower or "strong opinions" in crit_lower) else (shareability_score * 0.88))
+        ),
+        "storytelling": _clamp10(
+            ov.get("storytelling", 8.3 if ("personal stories" in crit_lower or len(text.split()) >= 45) else (standalone_score * 0.88))
+        ),
+        "audience_relevance": _clamp10(ov.get("audience_relevance", (standalone_score + shareability_score) / 2.0)),
+        "shareability": _clamp10(ov.get("shareability", shareability_score)),
+        "opening_strength": _clamp10(ov.get("opening_strength", hook_score if starts_strong else max(3.0, hook_score - 2.5))),
+        "ending_satisfaction": _clamp10(ov.get("ending_satisfaction", standalone_score if ends_cleanly else max(3.0, standalone_score - 2.5))),
+    }
+
+    base_score = round(sum(breakdown[k] * DIMENSION_WEIGHTS[k] for k in DIMENSION_WEIGHTS), 2)
+    penalties = _check_deterministic_penalties(
+        verbatim_transcript=text,
+        opening_sentence=opening,
+        clip_words=clip_words,
+        standalone_score=standalone_score,
+        semantic_flags=semantic_penalties,
+    )
+    total_penalty = round(sum(p.points for p in penalties), 2)
+    final_score = round(max(0.0, min(100.0, base_score - total_penalty)), 2)
+
+    top_dims = sorted(breakdown.items(), key=lambda kv: kv[1], reverse=True)[:3]
+    strengths_str = ", ".join(f"{k.replace('_', ' ')} ({v:.1f}/10)" for k, v in top_dims)
+    if penalties:
+        pen_str = "; ".join(f"-{p.points:.0f} {p.name.replace('_', ' ')} ({p.reason})" for p in penalties)
+        explanation = (
+            f"Editorial score {final_score:.1f}/100 (base {base_score:.1f} minus {total_penalty:.1f} in penalties). "
+            f"Strongest dimensions: {strengths_str}. Deductions: {pen_str}."
+        )
+    else:
+        explanation = (
+            f"Editorial score {final_score:.1f}/100 (base {base_score:.1f}, no penalties). "
+            f"Strongest dimensions: {strengths_str}."
+        )
+
+    return EditorialRankingResult(
+        editorial_score=final_score,
+        base_score=base_score,
+        total_penalty=total_penalty,
+        score_breakdown=breakdown,
+        penalties_applied=penalties,
+        score_explanation=explanation,
+        score_disclaimer=EDITORIAL_DISCLAIMER,
+    )
+
+
+def rank_top_moments(moments: Sequence, top_n: int = 10) -> List:
+    ordered = sorted(
+        moments,
+        key=lambda m: (getattr(m, "editorial_score", 0.0), getattr(m, "standalone_score", 0.0), getattr(m, "hook_score", 0.0)),
+        reverse=True,
+    )[: max(1, min(10, int(top_n)))]
+    for idx, m in enumerate(ordered, start=1):
+        m.overall_ranking = idx
+    return ordered
