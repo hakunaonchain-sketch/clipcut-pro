@@ -197,30 +197,13 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
     wdir.mkdir(parents=True, exist_ok=True)
     cookie_file = _write_yt_cookies(wdir)
 
-    # First fetch lightweight metadata JSON so we preserve title, channel, uploader_id
-    meta_cmd = [
-        sys.executable, "-m", "yt_dlp",
-        "--no-playlist",
-        "--dump-single-json",
-        "--no-warnings",
-    ]
-    if cookie_file:
-        meta_cmd += ["--cookies", str(cookie_file)]
-    meta_cmd += ["--", url]
+    # YouTube frequently bot-checks datacenter IPs on the default web client;
+    # cycle alternative player clients first when no YT_COOKIES secret is set.
+    clients: list[Optional[str]] = [None, "android_vr", "tv_simply,mweb", "ios"] if cookie_file else ["android_vr", "tv_simply,mweb", "ios", None]
 
     title = ""
     channel = ""
     handle = ""
-    try:
-        meta_proc = _run(meta_cmd, timeout=90)
-        meta = json.loads(meta_proc.stdout)
-        title = str(meta.get("title") or "")
-        channel = str(meta.get("channel") or meta.get("uploader") or "")
-        uid = str(meta.get("uploader_id") or "")
-        handle = uid if uid.startswith("@") else (f"@{uid}" if uid else "")
-    except Exception:
-        pass
-
     out_tmpl = str(wdir / "source.%(ext)s")
     # Prefer mp4/h264+aac up to max_height without upscaling; fallback cleanly to best <= max_height
     fmt_selector = (
@@ -228,22 +211,72 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
         f"bestvideo[height<={max_height}]+bestaudio/"
         f"best[height<={max_height}]/best"
     )
-    dl_cmd = [
-        sys.executable, "-m", "yt_dlp",
-        "--no-playlist",
-        "--merge-output-format", "mp4",
-        "-f", fmt_selector,
-        "-o", out_tmpl,
-        "--retries", "3",
-        "--fragment-retries", "3",
-        "--no-warnings",
-    ]
-    if cookie_file:
-        dl_cmd += ["--cookies", str(cookie_file)]
-    dl_cmd += ["--", url]
 
     try:
-        _run(dl_cmd, timeout=1800)
+        # Lightweight metadata fetch (try client fallbacks cleanly)
+        for pc in clients:
+            meta_cmd = [
+                sys.executable, "-m", "yt_dlp",
+                "--no-playlist",
+                "--dump-single-json",
+                "--no-warnings",
+            ]
+            if pc:
+                meta_cmd += ["--extractor-args", f"youtube:player_client={pc}"]
+            if cookie_file:
+                meta_cmd += ["--cookies", str(cookie_file)]
+            meta_cmd += ["--", url]
+            try:
+                meta_proc = _run(meta_cmd, timeout=90)
+                meta = json.loads(meta_proc.stdout)
+                title = str(meta.get("title") or "")
+                channel = str(meta.get("channel") or meta.get("uploader") or "")
+                uid = str(meta.get("uploader_id") or "")
+                handle = uid if uid.startswith("@") else (f"@{uid}" if uid else "")
+                break
+            except Exception:
+                continue
+
+        # Media download with multi-client fallback
+        last_err: Optional[Exception] = None
+        for pc in clients:
+            for stale in wdir.glob("source.*"):
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+            dl_cmd = [
+                sys.executable, "-m", "yt_dlp",
+                "--no-playlist",
+                "--merge-output-format", "mp4",
+                "-f", fmt_selector,
+                "-o", out_tmpl,
+                "--retries", "3",
+                "--fragment-retries", "3",
+                "--no-warnings",
+            ]
+            if pc:
+                dl_cmd += ["--extractor-args", f"youtube:player_client={pc}"]
+            if cookie_file:
+                dl_cmd += ["--cookies", str(cookie_file)]
+            dl_cmd += ["--", url]
+            try:
+                _run(dl_cmd, timeout=1800)
+                if any(
+                    f.suffix.lower() not in (".part", ".ytdl", ".txt", ".json")
+                    for f in wdir.glob("source.*")
+                ):
+                    last_err = None
+                    break
+            except Exception as exc:
+                last_err = exc
+                continue
+        if last_err is not None:
+            hint = (
+                " (YouTube blocked GitHub's server IP on all player clients. "
+                "Add a YT_COOKIES secret in GitHub repo Settings, or upload the video / send a Google Drive link.)"
+            )
+            raise IngestError(f"{last_err}{hint}") from last_err
     finally:
         if cookie_file and cookie_file.exists():
             try:
