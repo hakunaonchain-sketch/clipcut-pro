@@ -327,18 +327,39 @@ def detect_moments(
         items = res_obj.get("moments")
         return items if isinstance(items, list) else []
 
-    if len(segs) <= window_size:
-        sys_p, usr_p = _build_detection_prompts(segs, title=title, channel=channel, max_candidates=max_moments)
+    # Respect Groq's 7,000 ITPM limit on smaller/fallback models by capping each
+    # prompt chunk to ~11,000 transcript characters (~3,200 tokens + ~800 system tokens).
+    max_chunk_chars = 11000
+    chunks: List[List[Segment]] = []
+    idx = 0
+    while idx < len(segs):
+        chunk: List[Segment] = []
+        chars = 0
+        j = idx
+        while j < len(segs) and len(chunk) < window_size:
+            seg_line_len = len(segs[j].text) + 32
+            if chunk and (chars + seg_line_len > max_chunk_chars):
+                break
+            chunk.append(segs[j])
+            chars += seg_line_len
+            j += 1
+        if not chunk:
+            chunk = [segs[idx]]
+            j = idx + 1
+        chunks.append(chunk)
+        if j >= len(segs):
+            break
+        # Overlap by ~15% of the chunk (min 1 segment, max 10) so boundary moments aren't split
+        overlap = min(10, max(1, len(chunk) // 6)) if len(chunk) > 2 else 0
+        idx = max(idx + 1, j - overlap)
+
+    if len(chunks) == 1:
+        sys_p, usr_p = _build_detection_prompts(chunks[0], title=title, channel=channel, max_candidates=max_moments)
         raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
     else:
-        for start_idx in range(0, len(segs), stride):
-            chunk = segs[start_idx : start_idx + window_size]
-            if not chunk:
-                break
+        for chunk in chunks:
             sys_p, usr_p = _build_detection_prompts(chunk, title=title, channel=channel, max_candidates=5)
             raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
-            if start_idx + window_size >= len(segs):
-                break
 
     validated: List[Moment] = []
     for cand in raw_candidates:

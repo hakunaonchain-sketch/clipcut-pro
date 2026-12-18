@@ -23,8 +23,8 @@ DEFAULT_GROQ_MODELS: tuple[str, ...] = (
 )
 
 DEFAULT_GEMINI_MODELS: tuple[str, ...] = (
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
 )
 
 # In-process model cooldown map: model_name -> monotonic timestamp when it may be retried
@@ -102,6 +102,9 @@ def _call_groq_single(
         cooldown = _parse_retry_seconds(resp)
         _COOLDOWN_UNTIL[f"groq:{model}"] = time.monotonic() + cooldown
         return None, f"Groq HTTP 429 ({model}): {resp.text[:220]}", True
+
+    if resp.status_code == 413:
+        return None, f"Groq HTTP 413 ({model}): {resp.text[:220]}", True
 
     if resp.status_code in (400, 404) and any(
         k in resp.text.lower() for k in ("model", "decommissioned", "not found", "json_validate_failed")
