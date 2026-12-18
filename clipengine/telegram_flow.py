@@ -17,7 +17,7 @@ from .captions import (
 )
 from .cutter import compute_safe_boundaries, render_final_export, render_preview
 from .digest import DigestSettingsStore, run_daily_digest
-from .ingest import ingest_source, is_youtube_url
+from .ingest import SOURCE_LABELS, classify_text_url, extract_first_url, ingest_source
 from .moments import Moment, detect_moments
 from .monitor import SourceMonitor
 from .queue_manager import ClipJob, ClipJobQueue, JobStatus
@@ -26,10 +26,37 @@ from .transcribe import WordToken, transcribe_media
 
 
 CLIP_COMMANDS = (
+    "/start", "/help", "/status", "/cancel",
     "/clip", "/queue", "/editsubs", "/editcaption", "/shortscopy",
-    "/sources", "/addsource", "/removesource", "/prioritize", "/checksources",
-    "/digest", "/setdigest",
+    "/sources", "/addsource", "/removesource", "/prioritize", "/prioritizesource", "/checksources",
+    "/digest", "/setdigest", "/settings", "/setlimit", "/setfreq",
 )
+
+TG_DOWNLOAD_LIMIT = 20 * 1024 * 1024
+
+HELP_TEXT = "ClipCut Pro: automated podcast / interview clipping.\n\nSend me a video and I'll find the best standalone moments, rank them 0-100, and send previews, exports and captions. You can simply paste or upload, no command needed:\n- a YouTube link\n- an X / Twitter post link\n- a Google Drive link (sharing set to 'Anyone with the link')\n- a video file (up to 20 MB; bigger files: send a Google Drive link)\n\n/clip <url>  same as pasting the link\n/queue  view clip jobs\n/status  what is queued or running\n/cancel [job_id]  cancel queued (not yet started) jobs\n/editsubs <job_id> <moment_idx> <text>  edit subtitle cues\n/editcaption <job_id> <moment_idx> <text>  edit the active X caption\n/shortscopy <job_id> <moment_idx>  TikTok & YouTube Shorts copy\n/sources, /addsource, /removesource, /prioritizesource, /checksources  monitored YouTube channels\n/digest, /settings, /setlimit <N>, /setfreq <hours>  daily clipping digest (human approval only)\n\nEach moment card has buttons: Preview Clip, Export 1080p Raw, Export + Subtitles, Edit/Remove Subtitles, Yonan / Katsu / Hybrid Style, Hook 1 / 2 / 3, Edit Caption, TikTok & Shorts Copy."
+
+
+def _media_attachment(m: dict):
+    """Return (attachment, kind) for a video / video document / audio upload, else (None, None)."""
+    if m.get("video"):
+        return m["video"], "video"
+    if m.get("video_note"):
+        return m["video_note"], "video"
+    if m.get("animation"):
+        return m["animation"], "video"
+    doc = m.get("document") or None
+    if doc:
+        mime = str(doc.get("mime_type") or "").lower()
+        name = str(doc.get("file_name") or "").lower()
+        if mime.startswith("video/") or mime.startswith("audio/") or Path(name).suffix in (
+            ".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mp3", ".m4a", ".wav", ".aac", ".ogg"
+        ):
+            return doc, "document"
+        return doc, "other_document"
+    if m.get("audio"):
+        return m["audio"], "audio"
+    return None, None
 
 
 def _db_path() -> Path:
@@ -187,6 +214,7 @@ class ClipEngineTelegramController:
     def _process_clip_job(self, job: ClipJob) -> Dict[str, Any]:
         chat_id = job.chat_id
         workdir = Path(job.workdir)
+        workdir.mkdir(parents=True, exist_ok=True)  # workdir may be gone after a runner restart
         src = job.source
         if job.source_type == "telegram_file":
             ext = str((job.payload or {}).get("file_ext") or ".mp4")
@@ -240,47 +268,90 @@ class ClipEngineTelegramController:
         return result
 
     def is_clip_message(self, m: dict) -> bool:
+        """True for clipping commands, pasted links, and video/audio uploads."""
         text = (m.get("text") or m.get("caption") or "").strip()
-        if not text:
-            return False
-        cmd = text.split()[0].lower().split("@")[0]
-        return cmd in CLIP_COMMANDS
+        if text.startswith("/"):
+            return text.split()[0].lower().split("@")[0] in CLIP_COMMANDS
+        if extract_first_url(text):
+            return True
+        return _media_attachment(m)[0] is not None
+
+    def _enqueue_url(self, chat_id: int, url: str, kind: str) -> None:
+        try:
+            job = self.queue.enqueue(chat_id, url, source_type=kind)
+        except RuntimeError as exc:
+            self.tg.send_message(chat_id, str(exc))
+            return
+        label = SOURCE_LABELS.get(kind, kind)
+        self.tg.send_message(chat_id, f"Queued {label} clip job {job.job_id}. Use /queue to track status.")
+
+    def _enqueue_upload(self, chat_id: int, vid: dict, kind: str) -> None:
+        if (vid.get("file_size") or 0) > TG_DOWNLOAD_LIMIT:
+            self.tg.send_message(
+                chat_id,
+                "That file is over 20 MB, and Telegram only lets bots download files up to 20 MB. "
+                "Upload it to Google Drive, set sharing to 'Anyone with the link', and send me the link.",
+            )
+            return
+        fname = str(vid.get("file_name") or "")
+        ext = Path(fname).suffix.lower() if fname else (".mp3" if kind == "audio" else ".mp4")
+        try:
+            job = self.queue.enqueue(chat_id, vid["file_id"], source_type="telegram_file", payload={"file_ext": ext or ".mp4"})
+        except RuntimeError as exc:
+            self.tg.send_message(chat_id, str(exc))
+            return
+        self.tg.send_message(chat_id, f"Queued uploaded media clip job {job.job_id}. Use /queue to track status.")
+
+    def _handle_source(self, chat_id: int, m: dict, text: str, usage: str) -> bool:
+        """Queue a URL found in text or an uploaded media file. Shared by /clip and plain pasted messages."""
+        url, kind = classify_text_url(text)
+        if url and kind:
+            self._enqueue_url(chat_id, url, kind)
+            return True
+        vid, vkind = _media_attachment(m)
+        if vid and vkind == "other_document":
+            mime = str(vid.get("mime_type") or "unknown")
+            self.tg.send_message(chat_id, f"Unsupported document type ({mime}). Upload a video or audio file, or send a YouTube, X or Google Drive link.")
+            return True
+        if vid:
+            self._enqueue_upload(chat_id, vid, vkind)
+            return True
+        if url:
+            self.tg.send_message(chat_id, f"That link doesn't look like a supported video link: {url[:200]}\nSend a YouTube, X / Twitter or Google Drive link, or upload a video file.")
+            return True
+        self.tg.send_message(chat_id, usage)
+        return True
 
     def handle_message(self, m: dict) -> bool:
         chat_id = (m.get("chat") or {}).get("id")
         if not chat_id:
             return False
         text = (m.get("text") or m.get("caption") or "").strip()
-        if not self.is_clip_message(m):
-            return False
-
         parts = text.split()
-        cmd = parts[0].lower().split("@")[0]
+        first = parts[0] if parts else ""
+        if not first.startswith("/"):
+            # Pasted link or uploaded/forwarded video: queue directly, no /clip needed.
+            if text or _media_attachment(m)[0]:
+                return self._handle_source(
+                    chat_id, m, text,
+                    "Send a YouTube, X / Twitter or Google Drive link, or upload a video file, and I'll clip it. /help lists all commands.",
+                )
+            return False
+        cmd = first.lower().split("@")[0]
+        if cmd not in CLIP_COMMANDS:
+            self.tg.send_message(chat_id, f"Unknown command {cmd}. Send /help to see what I can do.")
+            return True
+
+        if cmd in ("/start", "/help"):
+            self.tg.send_message(chat_id, HELP_TEXT)
+            return True
 
         if cmd == "/clip":
-            doc = m.get("document")
-            doc_mime = str((doc or {}).get("mime_type") or "").lower()
-            valid_doc = doc if (doc and (doc_mime.startswith("video/") or doc_mime.startswith("audio/"))) else None
-            vid = m.get("video") or m.get("audio") or valid_doc
-            url_match = re.search(r"https?://\S+", text)
-            if url_match and is_youtube_url(url_match.group(0)):
-                job = self.queue.enqueue(chat_id, url_match.group(0), source_type="youtube")
-                self.tg.send_message(chat_id, f"Queued YouTube clip job {job.job_id}. Use /queue to track status.")
-                return True
-            if doc and not valid_doc and not m.get("video") and not m.get("audio"):
-                self.tg.send_message(chat_id, f"Unsupported document type ({doc_mime or 'unknown'}). Upload a video or audio file, or send a YouTube URL.")
-                return True
-            if vid:
-                if (vid.get("file_size") or 0) > 20 * 1024 * 1024:
-                    self.tg.send_message(chat_id, "Telegram bots can only download uploads up to 20 MB. Send a YouTube URL or smaller file.")
-                    return True
-                fname = str(vid.get("file_name") or "")
-                ext = Path(fname).suffix.lower() if fname else (".mp3" if m.get("audio") else ".mp4")
-                job = self.queue.enqueue(chat_id, vid["file_id"], source_type="telegram_file", payload={"file_ext": ext or ".mp4"})
-                self.tg.send_message(chat_id, f"Queued uploaded media clip job {job.job_id}. Use /queue to track status.")
-                return True
-            self.tg.send_message(chat_id, "Usage: /clip <youtube_url> or upload a video/audio file with caption /clip")
-            return True
+            rest = text[len(parts[0]):].strip()
+            return self._handle_source(
+                chat_id, m, rest,
+                "Usage: /clip <YouTube, X or Google Drive URL>, or upload a video file. You can also just paste the link or upload the video without /clip.",
+            )
 
         if cmd == "/queue":
             jobs = self.queue.list_jobs(chat_id=chat_id, limit=10)
@@ -349,9 +420,9 @@ class ClipEngineTelegramController:
             self.tg.send_message(chat_id, f"Removed source '{ident}'." if ok else f"Source '{ident}' not found.")
             return True
 
-        if cmd == "/prioritize":
+        if cmd in ("/prioritize", "/prioritizesource"):
             if len(parts) < 3 or not parts[-1].isdigit():
-                self.tg.send_message(chat_id, "Usage: /prioritize <channel_id_or_name> <1-5>")
+                self.tg.send_message(chat_id, "Usage: /prioritizesource <channel_id_or_name> <1-5>")
                 return True
             prio = int(parts[-1])
             ident = " ".join(parts[1:-1])
@@ -397,6 +468,52 @@ class ClipEngineTelegramController:
                 "You can keep sending commands while it runs.",
                 _do_digest,
             )
+            return True
+
+        if cmd == "/status":
+            jobs = self.queue.list_jobs(chat_id=chat_id, limit=50)
+            counts: Dict[str, int] = {}
+            for j in jobs:
+                counts[j.status] = counts.get(j.status, 0) + 1
+            running = [j for j in jobs if j.status == JobStatus.RUNNING.value]
+            lines = ["ClipCut Pro is online."]
+            if running:
+                lines.append("Working on: " + ", ".join(f"{j.job_id} ({j.source[:60]})" for j in running))
+            else:
+                lines.append("Idle, no clip job running.")
+            lines.append(
+                "Jobs: " + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) if counts else "none yet")
+            )
+            self.tg.send_message(chat_id, "\n".join(lines))
+            return True
+
+        if cmd == "/cancel":
+            target = parts[1] if len(parts) > 1 else None
+            n = self.queue.cancel_pending(chat_id, target)
+            if n:
+                self.tg.send_message(chat_id, f"Cancelled {n} queued job(s). A job that is already running finishes normally.")
+            else:
+                self.tg.send_message(chat_id, "No queued (not yet started) jobs to cancel." + (f" Job {target} was not found or already started." if target else ""))
+            return True
+
+        if cmd == "/settings":
+            cfg = self.settings.get_all()
+            self.tg.send_message(
+                chat_id,
+                "Digest settings:\n"
+                f"- daily recommendation limit: {cfg['daily_recommendation_limit']} (/setlimit <N>)\n"
+                f"- monitor frequency: every {cfg['monitor_frequency_hours']} h (/setfreq <hours>)\n"
+                f"- max videos per digest: {cfg['max_videos_per_digest']} (/setdigest maxvideos <N>)",
+            )
+            return True
+
+        if cmd in ("/setlimit", "/setfreq"):
+            if len(parts) < 2 or not parts[1].isdigit():
+                self.tg.send_message(chat_id, f"Usage: {cmd} <number>")
+                return True
+            key = "daily_recommendation_limit" if cmd == "/setlimit" else "monitor_frequency_hours"
+            updated = self.settings.set_setting(key, int(parts[1]))
+            self.tg.send_message(chat_id, f"Updated digest settings: {updated}")
             return True
 
         if cmd == "/setdigest":

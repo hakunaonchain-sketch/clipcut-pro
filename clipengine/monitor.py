@@ -480,7 +480,7 @@ def main() -> None:
         print(f"- [{v.suitability_score:.1f}] {v.channel_name}: {v.title} ({v.url})")
     chat_id = (os.environ.get("ALLOWED_USER_ID") or "").strip()
     if found and chat_id and os.environ.get("TELEGRAM_BOT_TOKEN"):
-        from tradeedit import tg
+        from . import tg
         tg.send_message(int(chat_id), f"Source Monitor: found {len(found)} new long-form video(s) (nothing auto-downloaded):")
         for v in found:
             kb = {"inline_keyboard": [[{"text": "Queue for Clipping", "callback_data": f"ce:qvid:{v.video_id}"}]]}

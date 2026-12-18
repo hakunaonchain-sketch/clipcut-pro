@@ -1,7 +1,8 @@
-"""Multi-input media ingestion: YouTube URLs, uploaded videos, and long-form podcasts.
+"""Multi-input media ingestion: YouTube, X/Twitter, Google Drive and direct video links, uploaded videos, and long-form podcasts.
 
 Handles:
 - YouTube downloads via yt-dlp selecting native 16:9 up to 1080p when available.
+- X/Twitter post videos and other direct links via yt-dlp; Google Drive via gdown + direct fallback.
 - Local uploaded video or audio files.
 - Reliable ffprobe metadata inspection.
 - 16 kHz mono WAV/MP3 audio extraction for speech-to-text.
@@ -28,7 +29,7 @@ class IngestError(RuntimeError):
 @dataclass
 class MediaInfo:
     source_path: Path
-    source_type: str  # "youtube" | "upload" | "audio"
+    source_type: str  # "youtube" | "x" | "drive" | "direct" | "upload" | "audio"
     source_url: Optional[str] = None
     title: str = ""
     channel: str = ""
@@ -312,13 +313,366 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
     return info
 
 
+# ---------------------------------------------------------------------------
+# URL classification: YouTube, X/Twitter, Google Drive, and other direct links
+# ---------------------------------------------------------------------------
+
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_TRAILING_PUNCT = ".,;:!?)]}>\"'"
+
+X_HOSTS = {
+    "x.com", "www.x.com", "mobile.x.com", "m.x.com",
+    "twitter.com", "www.twitter.com", "mobile.twitter.com", "m.twitter.com",
+    "vxtwitter.com", "www.vxtwitter.com", "fixvx.com", "www.fixvx.com",
+    "fxtwitter.com", "www.fxtwitter.com", "fixupx.com", "www.fixupx.com",
+}
+DRIVE_HOSTS = {"drive.google.com", "docs.google.com"}
+_X_STATUS_RE = re.compile(r"/(?:[^/]+/)?status(?:es)?/(\d{5,25})(?:/|$)", re.IGNORECASE)
+_DRIVE_ID_RES = (
+    re.compile(r"/file/(?:u/\d+/)?d/([-\w]{10,})"),
+    re.compile(r"[?&]id=([-\w]{10,})"),
+    re.compile(r"/(?:document|presentation|spreadsheets)/(?:u/\d+/)?d/([-\w]{10,})"),
+)
+_HOST_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def extract_first_url(text: str) -> Optional[str]:
+    """Return the first http(s) URL found in a message, with trailing punctuation removed."""
+    m = _URL_IN_TEXT_RE.search(text or "")
+    if not m:
+        return None
+    return m.group(0).rstrip(_TRAILING_PUNCT) or None
+
+
+def _split_url(url: str):
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit((url or "").strip())
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https"):
+        return None
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not host or not _HOST_RE.match(host):
+        return None
+    if any(ch.isspace() for ch in url):
+        return None
+    return parts, host
+
+
+def is_x_url(url: str) -> bool:
+    parsed = _split_url(url or "")
+    if not parsed:
+        return False
+    parts, host = parsed
+    return host in X_HOSTS and bool(_X_STATUS_RE.search(parts.path or ""))
+
+
+def drive_file_id(url: str) -> Optional[str]:
+    parsed = _split_url(url or "")
+    if not parsed:
+        return None
+    parts, host = parsed
+    if host not in DRIVE_HOSTS:
+        return None
+    target = (parts.path or "") + ("?" + parts.query if parts.query else "")
+    for rx in _DRIVE_ID_RES:
+        m = rx.search(target)
+        if m:
+            return m.group(1)
+    return None
+
+
+def is_drive_url(url: str) -> bool:
+    return drive_file_id(url) is not None
+
+
+def classify_url(url: str) -> Optional[str]:
+    """Classify a single URL: 'youtube' | 'x' | 'drive' | 'direct' | None (invalid / not a URL)."""
+    u = (url or "").strip()
+    if not u or u.startswith("-"):
+        return None
+    parsed = _split_url(u)
+    if not parsed:
+        return None
+    parts, host = parsed
+    if host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"):
+        return "youtube" if is_youtube_url(u) else None
+    if host in X_HOSTS:
+        return "x" if is_x_url(u) else None
+    if host in DRIVE_HOSTS:
+        return "drive" if is_drive_url(u) else None
+    if host in ("localhost",) or re.match(r"^\d+\.\d+\.\d+\.\d+$", host):
+        return None
+    return "direct"
+
+
+def classify_text_url(text: str) -> Tuple[Optional[str], Optional[str]]:
+    """Find the first URL in free text and classify it. Returns (url, kind)."""
+    url = extract_first_url(text or "")
+    if not url:
+        return None, None
+    return url, classify_url(url)
+
+
+SOURCE_LABELS = {
+    "youtube": "YouTube",
+    "x": "X",
+    "drive": "Google Drive",
+    "direct": "link",
+    "telegram_file": "upload",
+    "upload": "upload",
+}
+
+
+# ---------------------------------------------------------------------------
+# Google Drive download (gdown, then direct usercontent fallback)
+# ---------------------------------------------------------------------------
+
+_DRIVE_PRIVATE = (
+    "This Google Drive file is private or not shared. Set sharing to 'Anyone with the link' and send the link again."
+)
+_DRIVE_PRIVATE_MARK = re.compile(
+    r"access denied|sign in|you need access|request access|cannot retrieve the public link|"
+    r"not found or isn't public|permission|too many users",
+    re.IGNORECASE,
+)
+
+
+def _is_html(head: bytes, content_type: str = "") -> bool:
+    if "text/html" in (content_type or "").lower():
+        return True
+    s = (head or b"").lstrip()[:64].lower()
+    return s.startswith(b"<!doctype html") or s.startswith(b"<html")
+
+
+def _drive_ok(dest: Path) -> bool:
+    if not dest.exists() or dest.stat().st_size < 64:
+        return False
+    with open(dest, "rb") as f:
+        head = f.read(256)
+    if _is_html(head):
+        dest.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def _gdown_fetch(url: str, dest: Path) -> None:
+    import inspect
+    import gdown
+
+    kwargs = {"url": url, "output": str(dest), "quiet": False}
+    sig = inspect.signature(gdown.download).parameters
+    if "fuzzy" in sig:
+        kwargs["fuzzy"] = True
+    if "use_cookies" in sig:
+        kwargs["use_cookies"] = False
+    gdown.download(**kwargs)
+
+
+def _drive_write_stream(resp, dest: Path):
+    ctype = resp.headers.get("content-type", "")
+    it = resp.iter_content(1 << 20)
+    first = next(it, b"")
+    if _is_html(first, ctype):
+        text = (first + b"".join(it)).decode("utf-8", "replace")
+        uuid = re.search(r'name="uuid"\s+value="([^"]+)"', text)
+        confirm = re.search(r'name="confirm"\s+value="([^"]+)"', text)
+        fid = re.search(r'name="id"\s+value="([^"]+)"', text)
+        if confirm or uuid:
+            return {"retry": True, "id": fid.group(1) if fid else None,
+                    "confirm": confirm.group(1) if confirm else "t", "uuid": uuid.group(1) if uuid else None}
+        return {"retry": False, "private": True}
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "wb") as f:
+        if first:
+            f.write(first)
+        for chunk in it:
+            if chunk:
+                f.write(chunk)
+    return {"retry": False}
+
+
+def _drive_direct(file_id: str, dest: Path) -> None:
+    import requests
+
+    params = {"id": file_id, "export": "download", "confirm": "t"}
+    url = "https://drive.usercontent.google.com/download"
+    for _ in range(3):
+        with requests.get(url, params=params, stream=True, timeout=300, allow_redirects=True) as r:
+            r.raise_for_status()
+            info = _drive_write_stream(r, dest)
+        if info.get("private"):
+            raise IngestError(_DRIVE_PRIVATE)
+        if not info.get("retry"):
+            return
+        params = {"id": info.get("id") or file_id, "export": "download", "confirm": info.get("confirm") or "t"}
+        if info.get("uuid"):
+            params["uuid"] = info["uuid"]
+    raise IngestError(_DRIVE_PRIVATE)
+
+
+def download_drive(url: str, workdir: str | Path) -> MediaInfo:
+    """Download a Google Drive video via gdown, falling back to a direct Drive download."""
+    url = (url or "").strip()
+    fid = drive_file_id(url)
+    if not fid or url.startswith("-"):
+        raise IngestError(f"Invalid or unsupported Google Drive URL: {url!r}")
+    _require_tool("ffprobe")
+    wdir = Path(workdir)
+    wdir.mkdir(parents=True, exist_ok=True)
+    dest = wdir / "source.mp4"
+    errors: List[str] = []
+    try:
+        _gdown_fetch(url, dest)
+        if not _drive_ok(dest):
+            errors.append("gdown saved a web page instead of a video")
+    except Exception as exc:  # gdown raises several exception types
+        errors.append(str(exc) or type(exc).__name__)
+        dest.unlink(missing_ok=True)
+    if not dest.exists():
+        try:
+            _drive_direct(fid, dest)
+            if not _drive_ok(dest):
+                errors.append("direct download saved a web page instead of a video")
+        except IngestError as exc:
+            errors.append(str(exc))
+            dest.unlink(missing_ok=True)
+        except Exception as exc:
+            errors.append(str(exc) or type(exc).__name__)
+            dest.unlink(missing_ok=True)
+    if not dest.exists():
+        detail = " | ".join(e for e in errors if e)
+        if _DRIVE_PRIVATE_MARK.search(detail) or _DRIVE_PRIVATE in detail:
+            raise IngestError(_DRIVE_PRIVATE)
+        raise IngestError(("Couldn't download the Google Drive file. " + detail).strip()[:600])
+    try:
+        info = probe_media(dest)
+    except IngestError as exc:
+        raise IngestError(f"The Google Drive file is not a readable video/audio file: {exc}") from exc
+    info.source_type = "drive"
+    info.source_url = url
+    info.extra["drive_file_id"] = fid
+    return info
+
+
+# ---------------------------------------------------------------------------
+# X / Twitter and other direct video links (yt-dlp)
+# ---------------------------------------------------------------------------
+
+def _clear_sources(wdir: Path) -> None:
+    for stale in wdir.glob("source.*"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+
+
+def _source_candidates(wdir: Path) -> List[Path]:
+    return sorted(
+        [p for p in wdir.glob("source.*") if p.suffix.lower() not in (".part", ".ytdl", ".txt", ".json")],
+        key=lambda p: p.stat().st_size,
+        reverse=True,
+    )
+
+
+def download_link(url: str, workdir: str | Path, source_type: str = "direct", max_height: int = 1080) -> MediaInfo:
+    """Download an X/Twitter post video or another direct video link with yt-dlp into source.mp4."""
+    url = (url or "").strip()
+    kind = classify_url(url)
+    if kind not in ("x", "direct") or url.startswith("-"):
+        raise IngestError(f"Invalid or unsupported URL: {url!r}")
+    _require_tool("ffmpeg")
+    _require_tool("ffprobe")
+    wdir = Path(workdir)
+    wdir.mkdir(parents=True, exist_ok=True)
+    proxy_url = os.environ.get("YT_PROXY", "").strip()
+    fmt_selector = (
+        f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
+        f"bestvideo[height<={max_height}]+bestaudio/"
+        f"best[height<={max_height}]/best"
+    )
+    _clear_sources(wdir)
+    cmd = [
+        sys.executable, "-m", "yt_dlp",
+        "--no-playlist",
+        "--merge-output-format", "mp4",
+        "-f", fmt_selector,
+        "-o", str(wdir / "source.%(ext)s"),
+        "--write-info-json",
+        "--retries", "3",
+        "--fragment-retries", "3",
+        "--no-warnings",
+    ]
+    if proxy_url:
+        cmd += ["--proxy", proxy_url]
+    cmd += ["--", url]
+    try:
+        _run(cmd, timeout=1800)
+    except IngestError as exc:
+        _clear_sources(wdir)
+        label = "X post" if source_type == "x" else "link"
+        raise IngestError(
+            f"Couldn't download that {label}: {str(exc)[-500:]} "
+            "If the post is private, deleted, or has no video, upload the video to Google Drive "
+            "(Anyone with the link) or send it here as a file."
+        ) from exc
+    candidates = _source_candidates(wdir)
+    if not candidates:
+        raise IngestError("The download finished but no video file was produced (does the link contain a video?)")
+    src = candidates[0]
+    if src.suffix.lower() != ".mp4":
+        mp4 = wdir / "source.mp4"
+        try:
+            _run(["ffmpeg", "-y", "-i", str(src), "-c", "copy", "-movflags", "+faststart", str(mp4)], timeout=900)
+            if mp4.exists() and mp4.stat().st_size > 0 and mp4 != src:
+                src.unlink(missing_ok=True)
+                src = mp4
+        except IngestError:
+            mp4.unlink(missing_ok=True)
+    meta: Dict[str, object] = {}
+    info_json = wdir / "source.info.json"
+    if info_json.exists():
+        try:
+            meta = json.loads(info_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+    info = probe_media(src)
+    info.source_type = source_type
+    info.source_url = url
+    title = str(meta.get("title") or meta.get("description") or "").strip()
+    if title:
+        info.title = title[:200]
+    channel = str(meta.get("uploader") or meta.get("channel") or "").strip()
+    if channel:
+        info.channel = channel
+    uid = str(meta.get("uploader_id") or "").strip()
+    if source_type == "x":
+        m = re.search(r"(?:x|twitter|vxtwitter|fxtwitter|fixvx|fixupx)\.com/([^/?#]+)/status", url, re.IGNORECASE)
+        handle = m.group(1) if m and m.group(1).lower() not in ("i", "web") else uid
+        if handle:
+            info.channel_handle = handle if handle.startswith("@") else f"@{handle}"
+        if not info.channel and handle:
+            info.channel = handle.lstrip("@")
+    elif uid:
+        info.channel_handle = uid if uid.startswith("@") else f"@{uid}"
+    return info
+
+
 def ingest_source(source: str | Path, workdir: str | Path, max_height: int = 1080) -> MediaInfo:
-    """Unified entry point: accepts a YouTube URL or a local uploaded video/audio file."""
+    """Unified entry point: YouTube, X/Twitter, Google Drive, other direct video links, or a local uploaded file."""
     wdir = Path(workdir)
     wdir.mkdir(parents=True, exist_ok=True)
     s = str(source).strip()
-    if is_youtube_url(s):
-        return download_youtube(s, wdir, max_height=max_height)
+    if re.match(r"^https?://", s, re.IGNORECASE):
+        kind = classify_url(s)
+        if kind == "youtube":
+            return download_youtube(s, wdir, max_height=max_height)
+        if kind == "drive":
+            return download_drive(s, wdir)
+        if kind in ("x", "direct"):
+            return download_link(s, wdir, source_type=kind, max_height=max_height)
+        raise IngestError(f"Unsupported or invalid URL: {s}")
 
     p = Path(s)
     if p.exists() and p.is_file():

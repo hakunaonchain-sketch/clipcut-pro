@@ -1,4 +1,4 @@
-"""Persistent bot data (owner id, pending number confirmation, edit log). One JSON document, Fernet-encrypted with STORE_KEY, kept on the
+"""Persistent bot data (owner id, Telegram update offset). One JSON document, Fernet-encrypted with STORE_KEY, kept on the
 repo's data branch (the repo is public, so nothing is stored in clear)."""
 import json, os
 from pathlib import Path

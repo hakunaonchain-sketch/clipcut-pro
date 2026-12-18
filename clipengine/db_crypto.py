@@ -1,6 +1,6 @@
 """Fernet encryption helper for clipengine.sqlite on the GitHub data branch.
 
-Matches tradeedit/store.py's STORE_KEY pattern so no unencrypted SQLite database
+Matches clipengine/store.py's STORE_KEY pattern so no unencrypted SQLite database
 is ever committed to a public repository's data branch.
 """
 from __future__ import annotations

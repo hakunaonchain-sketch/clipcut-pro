@@ -356,13 +356,13 @@ class TestQARegressions(unittest.TestCase):
             self.assertEqual(rec.status, JobStatus.PENDING.value)
             self.assertEqual(rec.retries, 1)
 
-    # Area 17: Token redaction in tradeedit/tg.py
+    # Area 17: Token redaction in clipengine/tg.py
     def test_tg_exception_redacts_bot_token(self) -> None:
-        from tradeedit import tg
+        from clipengine import tg
         import requests
         secret_tok = "123456:SUPER_SECRET_BOT_TOKEN_XYZ"
         with mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": secret_tok}):
-            with mock.patch("tradeedit.tg.requests.post", side_effect=requests.ConnectionError(f"Failed url https://api.telegram.org/bot{secret_tok}/sendMessage")):
+            with mock.patch("clipengine.tg.requests.post", side_effect=requests.ConnectionError(f"Failed url https://api.telegram.org/bot{secret_tok}/sendMessage")):
                 with self.assertRaises(RuntimeError) as ctx:
                     tg._post(f"https://api.telegram.org/bot{secret_tok}/sendMessage", tries=1)
                 self.assertNotIn(secret_tok, str(ctx.exception))

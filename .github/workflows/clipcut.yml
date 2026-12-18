@@ -3,28 +3,16 @@ on:
   schedule:
     - cron: "*/10 * * * *"   # backup starter only: the poller below long-polls Telegram for ~5.5 h and re-dispatches itself
   workflow_dispatch:
-    inputs:
-      test_url:
-        description: "Self-test: run the trading-edit pipeline on this link (no Telegram); outputs uploaded as an artifact"
-        required: false
-        default: ""
-      max_trades:
-        description: "Self-test: most trades to edit from a long VOD"
-        required: false
-        default: "6"
-      test_opts:
-        description: "Self-test options, e.g. from=1:04:15 to=1:04:40 coin=GOAT streamer=@handle ok (no from/to on a long VOD = scan for trades)"
-        required: false
-        default: ""
+
 concurrency:
-  # exactly one Telegram poller at a time (a newer start waits in the queue); self-tests run in their own group
-  group: ${{ github.event.inputs.test_url != '' && format('clipcut-pro-test-{0}', github.run_id) || 'clipcut-pro' }}
+  # exactly one Telegram poller at a time (a newer start waits in the queue)
+  group: clipcut-pro
   cancel-in-progress: false
 permissions:
   contents: write
   actions: write
 jobs:
-  edit:
+  clip:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
@@ -33,10 +21,8 @@ jobs:
       CLAIM_CODE: ${{ secrets.CLAIM_CODE }}
       STORE_KEY: ${{ secrets.STORE_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
       YT_PROXY: ${{ secrets.YT_PROXY }}
-      OMP_THREAD_LIMIT: "1"     # tesseract runs many small jobs in parallel; its own threading would thrash the runner
       YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
       STORE_DIR: ${{ github.workspace }}/store
       CLIPENGINE_DB: ${{ github.workspace }}/store/clipengine.sqlite
@@ -59,8 +45,6 @@ jobs:
         run: |
           (pip install -q -r requirements.txt && pip install -q -U "yt-dlp[default]" bgutil-ytdlp-pot-provider) &
           PIP=$!
-          (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng) &
-          APT=$!
           mkdir -p "$HOME/ffbin"
           if curl -fsSL --retry 3 -o /tmp/ff.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz \
              && tar -xJf /tmp/ff.tar.xz -C /tmp --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' \
@@ -68,25 +52,15 @@ jobs:
              && "$HOME/ffbin/ffmpeg" -hide_banner -encoders | grep -q libx264; then
             echo "$HOME/ffbin" >> "$GITHUB_PATH"
           else
-            wait $APT; sudo apt-get install -y -qq --no-install-recommends ffmpeg
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
           fi
-          wait $APT; wait $PIP
-          tesseract --version | head -1
+          wait $PIP
       - name: Decrypt clipengine SQLite store (if present)
-        if: github.event.inputs.test_url == ''
         run: python3 -m clipengine.db_crypto decrypt store/clipengine.sqlite.enc
-      - name: Poll Telegram and make edits
-        if: github.event.inputs.test_url == ''
-        run: python -m tradeedit.bot poll
-      - name: Self-test (no Telegram)
-        if: github.event.inputs.test_url != ''
-        env: { MAX_TRADES: "${{ github.event.inputs.max_trades || '6' }}" }
-        run: python -m tradeedit.selftest "${{ github.event.inputs.test_url }}" ${{ github.event.inputs.test_opts }}
-      - uses: actions/upload-artifact@v4
-        if: always() && github.event.inputs.test_url != ''
-        with: { name: selftest-out, path: "selftest-out/*.*", retention-days: 7 }
+      - name: Poll Telegram and clip
+        run: python -m clipengine.bot poll
       - name: Save encrypted store
-        if: always() && github.event.inputs.test_url == ''
+        if: always()
         run: |
           if [ -f store/clipengine.sqlite ]; then
             python3 -m clipengine.db_crypto encrypt store/clipengine.sqlite --remove-plain --require-key
@@ -99,9 +73,9 @@ jobs:
           git add -A && (git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "store update" || exit 0)
           git push -q origin HEAD:data
       - name: Hand over to the next poller
-        if: always() && github.event.inputs.test_url == '' && github.ref == 'refs/heads/main'
+        if: always() && github.ref == 'refs/heads/main'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh workflow run clipcut.yml --repo "${{ github.repository }}" --ref main || echo "re-dispatch failed; the cron backup will start the next poller"
       - name: Tell Telegram if it crashed
-        if: failure() && github.event.inputs.test_url == ''
-        run: python -m tradeedit.bot fail
+        if: failure()
+        run: python -m clipengine.bot fail

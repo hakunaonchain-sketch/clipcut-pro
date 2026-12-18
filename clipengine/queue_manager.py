@@ -253,6 +253,23 @@ class ClipJobQueue:
             conn.commit()
         return self.get_job(job_id)
 
+    def cancel_pending(self, chat_id: int, job_id: Optional[str] = None) -> int:
+        """Mark this chat's pending (not yet started) jobs as failed/cancelled. Returns how many were cancelled."""
+        with self._lock, self._connect() as conn:
+            sql = "SELECT job_id FROM jobs WHERE chat_id = ? AND status = ?"
+            args: List[Any] = [int(chat_id), JobStatus.PENDING.value]
+            if job_id:
+                sql += " AND job_id = ?"
+                args.append(job_id)
+            ids = [r[0] for r in conn.execute(sql, args).fetchall()]
+            for jid in ids:
+                conn.execute(
+                    "UPDATE jobs SET status = ?, error = ?, updated_at = ? WHERE job_id = ?",
+                    (JobStatus.FAILED.value, "Cancelled by user", time.time(), jid),
+                )
+            conn.commit()
+        return len(ids)
+
     def cleanup_job_workdir(self, job_id: str) -> bool:
         job = self.get_job(job_id)
         if not job:

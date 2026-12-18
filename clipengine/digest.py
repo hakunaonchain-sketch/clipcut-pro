@@ -249,7 +249,7 @@ def run_daily_digest(
 
 def main(argv: Optional[List[str]] = None) -> None:
     import sys
-    from tradeedit import tg
+    from . import tg
 
     args = list(sys.argv[1:] if argv is None else argv)
     force = ("--force" in args) or (os.environ.get("FORCE_DIGEST", "0").strip() == "1")

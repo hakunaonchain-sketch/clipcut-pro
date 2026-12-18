@@ -2,10 +2,7 @@ requests
 yt-dlp[default]
 bgutil-ytdlp-pot-provider
 gdown==6.5.2
-opencv-python-headless
 numpy
-scipy
-pillow
 cryptography
 faster-whisper
 pytest
