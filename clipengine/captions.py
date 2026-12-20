@@ -1,9 +1,15 @@
-"""X Caption Router, Style Switcher (yonann / katsuxbt / hybrid), Hook Picker, and Editor."""
+"""X Caption Router, Caption Intelligence Pack, Style Switcher (yonann / katsuxbt / hybrid), Hook Picker, and Editor."""
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
 from .caption_hybrid import generate_hybrid_caption
+from .caption_intelligence import (
+    CaptionPack,
+    detect_niche,
+    format_caption_pack_message,
+    generate_caption_pack,
+)
 from .caption_katsuxbt import generate_katsuxbt_caption
 from .caption_rules import CaptionValidationError, validate_x_caption
 from .caption_yonann import generate_yonann_caption
@@ -83,3 +89,17 @@ def apply_manual_caption_edit(
     updated["caption"] = text
     updated["edited_by_user"] = True
     return updated
+
+
+__all__ = [
+    "CAPTION_STYLES",
+    "CaptionPack",
+    "apply_manual_caption_edit",
+    "detect_niche",
+    "format_caption_pack_message",
+    "generate_all_caption_styles",
+    "generate_caption",
+    "generate_caption_pack",
+    "select_yonann_hook",
+    "switch_caption_style",
+]
