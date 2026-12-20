@@ -9,9 +9,16 @@ from typing import Callable, List, Optional
 from clipengine.llm import call_llm_json
 
 from .caption_rules import (
+    SCROLL_STOPPING_PROMPT_RULES,
     CaptionValidationError,
+    build_scroll_stopping_hooks,
     clean_speaker_name,
-    find_banned_cliches,
+    contains_unsafe_language,
+    extract_quoted_strings,
+    is_filler_sentence,
+    opener_issues,
+    split_verbatim_sentences,
+    verify_verbatim_quotes,
     select_verbatim_excerpts,
     strip_emojis_and_hashtags,
     validate_x_caption,
@@ -46,26 +53,24 @@ class YonannCaptionResult:
 
 
 def _fallback_three_hooks(moment: Moment, speaker: str) -> List[str]:
-    core = moment.why_interesting.strip().rstrip(".")
-    opening = moment.opening_sentence.strip().rstrip(".?!")
-    short_open = opening if len(opening) <= 125 else opening[:122].rsplit(" ", 1)[0]
-    short_core = core if len(core) <= 145 else core[:142].rsplit(" ", 1)[0]
+    excerpts = select_verbatim_excerpts(moment.verbatim_transcript, max_excerpts=3)
+    return build_scroll_stopping_hooks(speaker, excerpts, moment.why_interesting)
 
-    def _lower_lead(s: str) -> str:
-        if len(s) >= 2 and s[0].isupper() and s[1].islower() and not s.startswith(("I ", "I'")):
-            return s[0].lower() + s[1:]
-        return s
 
-    if speaker:
-        h1 = f"{speaker} says {_lower_lead(short_core)}"
-        h2 = f"{speaker} opens up on {_lower_lead(short_core)}"
-        h3 = f"{speaker} breaks down a candid take: “{short_open}”"
-    else:
-        h1 = f"A candid breakdown of {_lower_lead(short_core)}"
-        h2 = f"Why {_lower_lead(short_core)}"
-        h3 = f"On the record: “{short_open}”"
-
-    return [strip_emojis_and_hashtags(h, allow_hashtags=0).rstrip(".") for h in (h1, h2, h3)]
+def _hook_quotes_ok(hook: str, transcript: str) -> bool:
+    if not extract_quoted_strings(hook):
+        return True
+    ok, _ = verify_verbatim_quotes(hook, transcript)
+    if not ok:
+        return False
+    sents = split_verbatim_sentences(transcript)
+    substantive = [x for x in sents if not contains_unsafe_language(x) and not is_filler_sentence(x)]
+    for q in extract_quoted_strings(hook):
+        if contains_unsafe_language(q):
+            return False
+        if substantive and (is_filler_sentence(q) or all(is_filler_sentence(x) for x in split_verbatim_sentences(q))):
+            return False
+    return True
 
 
 def _call_groq_yonann(
@@ -77,8 +82,9 @@ def _call_groq_yonann(
     if not ((os.environ.get("GROQ_API_KEY") or "").strip() or (os.environ.get("GEMINI_API_KEY") or "").strip()):
         return []
     system = (
-        "You write natural, punchy X clip opening hooks inspired by @yonann.\n"
-        "Rules:\n"
+        "You write scroll-stopping X clip opening hooks for finance/trading/business clips, inspired by @yonann.\n"
+        + SCROLL_STOPPING_PROMPT_RULES
+        + "Rules:\n"
         "- Produce 3 DISTINCT alternative single-sentence hooks for the same clip.\n"
         "- Vary sentence structure naturally (do NOT repeat the exact same template 3 times).\n"
         "- Use concrete facts, numbers, and names actually present in the transcript.\n"
@@ -92,7 +98,8 @@ def _call_groq_yonann(
         f"Speaker: {speaker or 'Not identified (do not invent a name)'}\n"
         f"Why this moment matters: {moment.why_interesting}\n"
         f"Verbatim transcript:\n{moment.verbatim_transcript}\n\n"
-        "Locked verbatim excerpts that will appear below the hook:\n" + "\n".join(f"- {e}" for e in excerpts)
+        "Locked punchline verbatim excerpts that will appear below the hook:\n" + "\n".join(f"- {e}" for e in excerpts)
+        + "\n\nLead the hook with the sharpest tension these lines create, without spoiling the full delivery."
     )
     try:
         data = call_llm_json(system, user, model=model or None, temperature=0.4, timeout=60)
@@ -126,7 +133,7 @@ def generate_yonann_caption(
     seen_lower: set[str] = set()
     for candidate in [*raw_hooks, *fallback_hooks]:
         h = strip_emojis_and_hashtags(candidate, allow_hashtags=0).strip().rstrip(".")
-        if not h or find_banned_cliches(h):
+        if not h or opener_issues(h) or not _hook_quotes_ok(h, moment.verbatim_transcript):
             continue
         if h.lower() in seen_lower:
             continue
@@ -135,8 +142,18 @@ def generate_yonann_caption(
         if len(clean_hooks) == 3:
             break
 
+    i = 0
+    while len(clean_hooks) < 3 and fallback_hooks:
+        cand = fallback_hooks[i % len(fallback_hooks)]
+        if i >= len(fallback_hooks):
+            cand = f"{cand} ({len(clean_hooks) + 1})" if cand not in clean_hooks else cand
+        if cand not in clean_hooks:
+            clean_hooks.append(cand)
+        i += 1
+        if i > 20:
+            break
     while len(clean_hooks) < 3:
-        clean_hooks.append(fallback_hooks[len(clean_hooks) % len(fallback_hooks)])
+        clean_hooks.append(clean_hooks[-1] if clean_hooks else "A claim worth hearing in full")
 
     credit = ""
     if source_handle:
@@ -154,6 +171,6 @@ def generate_yonann_caption(
     res.caption = res.render(0)
 
     for i in range(len(res.hooks)):
-        validate_x_caption(res.render(i), moment.verbatim_transcript, max_hashtags=0)
+        validate_x_caption(res.render(i), moment.verbatim_transcript, max_hashtags=0, enforce_scroll_stopping=True)
 
     return res

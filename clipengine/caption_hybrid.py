@@ -9,9 +9,13 @@ from typing import Callable, List, Optional
 from clipengine.llm import call_llm_json
 
 from .caption_rules import (
+    SCROLL_STOPPING_PROMPT_RULES,
     CaptionValidationError,
+    build_scroll_stopping_hooks,
     clean_speaker_name,
+    contains_unsafe_language,
     find_banned_cliches,
+    opener_issues,
     select_verbatim_excerpts,
     strip_emojis_and_hashtags,
     validate_x_caption,
@@ -55,10 +59,12 @@ class HybridCaptionResult:
 
 
 def _fallback_hybrid(moment: Moment, speaker: str, source_channel: str) -> tuple[str, str]:
-    core = moment.why_interesting.strip().rstrip(".")
-    first = core[0].upper() + core[1:] if core else "A candid moment worth hearing in full"
-    headline = f"{speaker} on {core[0].lower() + core[1:]}" if speaker and len(core) > 1 else first
+    excerpts = select_verbatim_excerpts(moment.verbatim_transcript, max_excerpts=3)
+    hooks = build_scroll_stopping_hooks(speaker, excerpts, moment.why_interesting)
+    headline = hooks[1] if len(hooks) > 1 else (hooks[0] if hooks else "A claim worth hearing in full")
     criteria_tag = ", ".join(moment.matched_criteria[:2]) if moment.matched_criteria else "firsthand perspective"
+    if contains_unsafe_language(criteria_tag):
+        criteria_tag = "firsthand perspective"
     if source_channel:
         why = f"Recorded on {source_channel}; stands out for its {criteria_tag.lower()}."
     else:
@@ -75,12 +81,14 @@ def _call_groq_hybrid(
     if not ((os.environ.get("GROQ_API_KEY") or "").strip() or (os.environ.get("GEMINI_API_KEY") or "").strip()):
         return "", ""
     system = (
-        "You write original, high-signal X clip captions in a crisp hybrid editorial format.\n"
+        "You write original, scroll-stopping X clip captions for finance/trading/business clips in a crisp hybrid editorial format.\n"
         'Return strict JSON: {"headline": str, "why_it_matters": str}\n'
-        "Rules:\n"
-        "- 'headline': 1 tight, natural curiosity-driven line (10-20 words, no trailing period).\n"
-        "- 'why_it_matters': 1 short factual sentence giving cold viewers the exact stakes before reading the quotes.\n"
-        "- Strictly grounded in the transcript. Zero exaggeration, zero clichés, zero emojis, zero hashtags."
+        + SCROLL_STOPPING_PROMPT_RULES
+        + "Rules:\n"
+        "- 'headline': the single scroll-stopping opener sentence described above (10-20 words, no trailing period).\n"
+        "- 'why_it_matters': 1 short factual sentence that raises the stakes for cold viewers WITHOUT giving away the payoff "
+        "in the quotes, so they still need to watch.\n"
+        "- Strictly grounded in the transcript. Zero exaggeration, zero clichés, zero emojis, zero hashtags, zero links."
     )
     user = (
         f"Speaker: {speaker or 'Not identified'}\n"
@@ -118,9 +126,9 @@ def generate_hybrid_caption(
     fb_head, fb_why = _fallback_hybrid(moment, speaker, source_channel)
     headline = strip_emojis_and_hashtags(headline, allow_hashtags=0).rstrip(".")
     why = strip_emojis_and_hashtags(why, allow_hashtags=0)
-    if not headline or find_banned_cliches(headline):
+    if not headline or opener_issues(headline):
         headline = fb_head
-    if not why or find_banned_cliches(why):
+    if not why or find_banned_cliches(why) or contains_unsafe_language(why) or opener_issues(why):
         why = fb_why
 
     attribution = ""
@@ -138,5 +146,5 @@ def generate_hybrid_caption(
         attribution=attribution,
     )
     res.caption = res.render()
-    validate_x_caption(res.caption, moment.verbatim_transcript, max_hashtags=0)
+    validate_x_caption(res.caption, moment.verbatim_transcript, max_hashtags=0, enforce_scroll_stopping=True)
     return res
