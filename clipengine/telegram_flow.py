@@ -236,8 +236,17 @@ class ClipEngineTelegramController:
             return {"media": info.to_dict(), "moments": [], "awaiting_preview": False}
 
         moments_data: List[Dict[str, Any]] = []
+        caption_failures: List[str] = []
         for idx, m in enumerate(moments):
-            styles = generate_all_caption_styles(m, source_channel=info.channel, source_handle=info.channel_handle)
+            if not (m.verbatim_transcript or "").strip():
+                caption_failures.append("moment had no spoken text")
+                continue
+            try:
+                styles = generate_all_caption_styles(m, source_channel=info.channel, source_handle=info.channel_handle)
+            except Exception as exc:
+                # One moment whose captions fail must not sink the whole job when other moments are fine.
+                caption_failures.append(str(exc)[:200])
+                continue
             moments_data.append({
                 "moment": m.to_dict(),
                 "active_style": "yonann",
@@ -245,6 +254,16 @@ class ClipEngineTelegramController:
                 "custom_cues": None,
                 "subtitles_enabled": False,
             })
+
+        if not moments_data:
+            self.tg.send_message(
+                chat_id,
+                f"Job {job.job_id} finished: {len(moments)} moment(s) were found, but none had usable spoken "
+                f"lines to quote in an X caption, so no clip cards were created. "
+                f"Try a different part of the video or another source.",
+            )
+            return {"media": info.to_dict(), "moments": [], "awaiting_preview": False,
+                    "caption_failures": caption_failures}
 
         result = {
             "media": info.to_dict(),
@@ -256,7 +275,7 @@ class ClipEngineTelegramController:
 
         self.tg.send_message(
             chat_id,
-            f'Job {job.job_id}: found {len(moments)} ranked standalone moment(s) from "{info.title or "source"}".',
+            f'Job {job.job_id}: found {len(moments_data)} ranked standalone moment(s) from "{info.title or "source"}".',
         )
         for idx, entry in enumerate(moments_data):
             m_obj = _reconstruct_moment(entry["moment"])

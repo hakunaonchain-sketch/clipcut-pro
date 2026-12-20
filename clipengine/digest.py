@@ -227,7 +227,11 @@ def run_daily_digest(
             continue
         monitor.mark_video_status(vid.video_id, "analyzed")
         for m in moments:
-            cap = generate_caption(m, style=headline_style, source_channel=vid.channel_name)
+            try:
+                cap = generate_caption(m, style=headline_style, source_channel=vid.channel_name)
+            except Exception:
+                # A moment that cannot be captioned should not abort the whole digest.
+                cap = {}
             headline = (cap.get("hooks") or [cap.get("headline") or m.opening_sentence])[0]
             all_recs.append(
                 DigestRecommendation(

@@ -182,6 +182,9 @@ def validate_and_build_moment(
         )
 
     verbatim = " ".join(w.word for w in span_words).strip()
+    if not verbatim:
+        # Segment IDs pointed at words with no spoken text (e.g. blank tokens): unusable for captions.
+        raise MomentValidationError(f"Moment {w_start_id}..{w_end_id} has no spoken text")
     opening = _extract_opening_sentence(verbatim)
 
     raw_speaker = str(candidate.get("speaker") or "").strip()
@@ -384,5 +387,7 @@ def detect_moments(
         except MomentValidationError:
             continue
 
+    # Never hand a moment without spoken text to captioning.
+    validated = [m for m in validated if (m.verbatim_transcript or "").strip()]
     deduped = _dedupe_overlapping(validated)
     return rank_top_moments(deduped, top_n=min(10, max_moments))

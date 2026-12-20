@@ -386,6 +386,11 @@ def select_punchline_excerpts(
     sents = split_verbatim_sentences(verbatim_transcript)
     safe = [s for s in sents if not contains_unsafe_language(s)]
     if not safe:
+        # Whisper often leaves long stretches without sentence punctuation, so one slur or
+        # swear word can make the whole moment look like a single unsafe "sentence".
+        # Salvage the clean verbatim stretches on either side of the unsafe words.
+        safe = salvage_safe_spans(verbatim_transcript)
+    if not safe:
         return []
     substantive = [s for s in safe if not is_filler_sentence(s)]
     pool = substantive if substantive else safe
@@ -402,6 +407,90 @@ def select_punchline_excerpts(
     chosen = chosen[:max_excerpts]
     chosen.sort(key=lambda t: t[1])
     return [s for _, _, s in chosen]
+
+
+def salvage_safe_spans(verbatim_transcript: str, min_words: int = 6) -> List[str]:
+    """Clean verbatim stretches cut out of text whose every sentence contains unsafe language.
+
+    Splits around each slur / profanity match and returns the contiguous pieces (exact substrings of
+    the transcript) that carry at least `min_words` words. Never rewrites or reorders words.
+    """
+    text = verbatim_transcript or ""
+    spans: List[tuple[int, int]] = []
+    for pat in UNSAFE_LANGUAGE_PATTERNS:
+        for m in pat.finditer(text):
+            spans.append((m.start(), m.end()))
+    if not spans:
+        return [text.strip()] if text.strip() else []
+    spans.sort()
+    merged: List[List[int]] = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    pieces: List[str] = []
+    prev = 0
+    for a, b in merged:
+        pieces.append(text[prev:a])
+        prev = b
+    pieces.append(text[prev:])
+    out: List[str] = []
+    for idx, piece in enumerate(pieces):
+        t = piece.strip().strip(",;:-–— ").strip()
+        if idx > 0:
+            t = _drop_dangling_lead(t)
+        t = _cut_before_trailing_filler(t, min_words)
+        if len(re.findall(r"[A-Za-z0-9$']+", t)) >= min_words and not contains_unsafe_language(t):
+            out.append(t)
+    return out
+
+
+_FILLER_CUT_RES: List[re.Pattern] = [
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"\bthat(?:'|\u2019)?s (?:the )?(?:whole |entire )?lesson\b",
+        r"\bany questions\b",
+        r"\bthank you\b",
+        r"\bthanks for watching\b",
+    )
+]
+
+
+def _cut_before_trailing_filler(piece: str, min_words: int) -> str:
+    """Trim an unpunctuated salvaged stretch at the first classroom/outro filler phrase, if what
+    remains before it is still a substantial quote. Result is still an exact substring."""
+    cut = len(piece)
+    for pat in _FILLER_CUT_RES:
+        m = pat.search(piece)
+        if m and m.start() < cut:
+            cut = m.start()
+    head = piece[:cut].strip().strip(",;:- ").strip()
+    if cut < len(piece) and len(re.findall(r"[A-Za-z0-9$']+", head)) >= min_words:
+        return head
+    return piece
+
+
+_CLAUSE_STARTERS = {
+    "what", "why", "how", "when", "where", "because", "if", "you", "i", "we", "they", "he", "she",
+    "the", "this", "that", "there", "it", "so", "but", "and", "people", "most",
+}
+
+
+def _drop_dangling_lead(piece: str, max_drop: int = 3) -> str:
+    """Drop up to max_drop leftover words right after a removed unsafe word (e.g. 'thing' in
+    'retarded thing what you do ...') until a word that can start a clause. Result is still an exact substring."""
+    words = piece.split()
+    strip_chars = ",.;:!?\"'()"
+    k = 0
+    while k < min(max_drop, len(words)) and words[k].strip(strip_chars).lower() not in _CLAUSE_STARTERS:
+        k += 1
+    if k == 0 or k >= len(words) or words[k].strip(strip_chars).lower() not in _CLAUSE_STARTERS:
+        return piece
+    pos = 0
+    for n in range(k):
+        pos = piece.index(words[n], pos) + len(words[n])
+    return piece[pos:].strip()
 
 
 def best_punchline(excerpts: List[str]) -> str:
@@ -446,13 +535,13 @@ def build_scroll_stopping_hooks(speaker: str, excerpts: List[str], why_interesti
     hooks: List[str] = []
     if who and punch:
         hooks = [
-            f"{who} says {punch}, and the usual assumption does not hold up",
-            f"{who} puts it plainly: {punch}",
             f"{who} says {punch}",
+            f"{who} puts it plainly: {punch}",
+            f"{who} says it outright: {punch}",
         ]
     elif punch:
         hooks = [
-            f"Said outright: {punch}, and the usual assumption does not hold up",
+            f"Said outright: {punch}",
             f"Put plainly: {punch}",
             f"On the record: {punch}",
         ]
