@@ -64,6 +64,17 @@ jobs:
             echo "RETRY $pc => ${out:-ok} size=$(stat -c %s /tmp/p.mp4 2>/dev/null)"
           done
           rm -f /tmp/p.*; timeout 150 python -m yt_dlp --remote-components ejs:github --no-playlist -f "bestaudio/best" -o "/tmp/p.%(ext)s" -- "https://www.youtube.com/watch?v=HOvPEbYTPDE" 2>&1 | grep -E "ERROR" | tail -1; echo "audio-only size=$(stat -c %s /tmp/p.* 2>/dev/null)"
+      - name: Alternate public routes for HOvPEbYTPDE
+        run: |
+          pip list 2>/dev/null | grep -i yt-dlp
+          for pc in tv_embedded android_vr,web_embedded mweb,web_embedded web_creator tv_downgraded; do
+            rm -f /tmp/q.*
+            out=$(timeout 120 python -m yt_dlp --remote-components ejs:github --no-playlist -f "bestvideo[height<=1080]+bestaudio/best" -o "/tmp/q.%(ext)s" --extractor-args "youtube:player_client=$pc" -- "https://www.youtube.com/watch?v=HOvPEbYTPDE" 2>&1 | grep -E "ERROR" | tail -1)
+            echo "ALT $pc => ${out:-ok} size=$(ls -l /tmp/q.* 2>/dev/null | awk '{print $5}' | tr '\n' ' ')"
+          done
+          curl -s -X POST https://api.piped.private.coffee/streams/HOvPEbYTPDE -o /dev/null -w "piped post %{http_code}\n"
+          curl -s https://pipedapi.kavin.rocks/streams/HOvPEbYTPDE -o /tmp/piped.json -w "piped %{http_code}\n"; head -c 300 /tmp/piped.json; echo
+          for h in inv.nadeko.net yewtu.be invidious.nerdvpn.de iv.melmac.space; do curl -s -m 20 "https://$h/api/v1/videos/HOvPEbYTPDE" -o /tmp/inv.json -w "invidious $h %{http_code}\n"; head -c 200 /tmp/inv.json; echo; done
       - name: Ingest end-to-end
         run: |
           python - <<'PY'
