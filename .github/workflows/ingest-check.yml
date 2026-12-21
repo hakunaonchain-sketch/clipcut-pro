@@ -1,0 +1,47 @@
+# Manual end-to-end check of ClipCut Pro ingestion (YouTube + Google Drive) from GitHub Actions IPs.
+# Does not touch Telegram or the store.
+name: ingest-check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Start YouTube PO-token provider (bgutil)
+        run: docker run --name bgutil-provider -d -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider:latest || true
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          pip install -q -r requirements.txt && pip install -q -U "yt-dlp[default]" bgutil-ytdlp-pot-provider
+          python -m yt_dlp --version; deno --version | head -1
+      - name: Unit tests
+        run: python -m pytest -q
+      - name: Ingest end-to-end
+        run: |
+          python - <<'PY'
+          import time, traceback
+          from clipengine.ingest import download_youtube, download_drive, IngestError
+          from clipengine.telegram_flow import normalize_command_text, ClipEngineTelegramController
+
+          def show(label, fn):
+              t = time.time()
+              try:
+                  i = fn()
+                  print(f"RESULT {label}: OK title={i.title!r} {i.width}x{i.height} dur={i.duration:.1f}s audio={i.has_audio} type={i.source_type} ({time.time()-t:.0f}s)", flush=True)
+              except Exception as e:
+                  print(f"RESULT {label}: FAIL {type(e).__name__}: {e}", flush=True)
+
+          show("youtube HOvPEbYTPDE", lambda: download_youtube("https://www.youtube.com/watch?v=HOvPEbYTPDE", "/tmp/yt1"))
+          show("youtube control dQw4w9WgXcQ", lambda: download_youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "/tmp/yt2"))
+          show("drive 145bfeTsgZ7kPayJwFSaLiSDTBQJFbWo0", lambda: download_drive("https://drive.google.com/file/d/145bfeTsgZ7kPayJwFSaLiSDTBQJFbWo0/view?usp=sharing", "/tmp/dr1"))
+          print("normalize:", normalize_command_text("/cliphttps://drive.google.com/file/d/145bfeTsgZ7kPayJwFSaLiSDTBQJFbWo0/view?usp=sharing"))
+          PY

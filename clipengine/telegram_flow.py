@@ -30,6 +30,21 @@ from .subtitles import SubtitleCue, build_clip_words, edit_subtitles, group_word
 from .transcribe import WordToken, transcribe_media
 
 
+# "/clip" glued directly to a link, e.g. "/cliphttps://..." or "/clip@Bothttps://..." (no space typed).
+_GLUED_CLIP_RE = re.compile(r"^(/clip(?:@[A-Za-z0-9_]+)?)(?=https?://)", re.IGNORECASE)
+
+
+def normalize_command_text(text: str) -> str:
+    """Insert the missing space in "/clip<url>" so it is handled exactly like "/clip <url>"."""
+    t = text or ""
+    stripped = t.lstrip()
+    m = _GLUED_CLIP_RE.match(stripped)
+    if not m:
+        return t
+    lead = t[: len(t) - len(stripped)]
+    return lead + m.group(1) + " " + stripped[m.end(1):]
+
+
 CLIP_COMMANDS = (
     "/start", "/help", "/status", "/cancel",
     "/clip", "/queue", "/editsubs", "/editcaption", "/captionpack", "/shortscopy",
@@ -333,7 +348,7 @@ class ClipEngineTelegramController:
 
     def is_clip_message(self, m: dict) -> bool:
         """True for clipping commands, pasted links, and video/audio uploads."""
-        text = (m.get("text") or m.get("caption") or "").strip()
+        text = normalize_command_text((m.get("text") or m.get("caption") or "")).strip()
         if text.startswith("/"):
             return text.split()[0].lower().split("@")[0] in CLIP_COMMANDS
         if extract_first_url(text):
@@ -390,7 +405,7 @@ class ClipEngineTelegramController:
         chat_id = (m.get("chat") or {}).get("id")
         if not chat_id:
             return False
-        text = (m.get("text") or m.get("caption") or "").strip()
+        text = normalize_command_text((m.get("text") or m.get("caption") or "")).strip()
         parts = text.split()
         first = parts[0] if parts else ""
         if not first.startswith("/"):

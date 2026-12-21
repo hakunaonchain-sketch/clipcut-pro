@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -187,8 +188,95 @@ def _write_yt_cookies(workdir: Path) -> Optional[Path]:
     return cookie_file
 
 
+def _youtube_runtime_args() -> List[str]:
+    """Enable a JS runtime (needed to solve YouTube's challenges) and the EJS solver scripts."""
+    args: List[str] = []
+    if shutil.which("deno"):
+        args += ["--js-runtimes", "deno"]
+    if shutil.which("node"):
+        # Deno is enabled by default; node is only used when explicitly enabled.
+        args += ["--js-runtimes", "node"]
+    args += ["--remote-components", "ejs:github"]
+    return args
+
+
+def youtube_video_id(url: str) -> Optional[str]:
+    m = re.search(
+        r"(?:youtube\.com/(?:watch\?(?:[^\s#]*&)?v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})",
+        url or "",
+        re.IGNORECASE,
+    )
+    return m.group(1) if m else None
+
+
+def youtube_publicly_available(url: str) -> Optional[bool]:
+    """Check YouTube's public oEmbed endpoint. True = public, False = private/removed/unavailable, None = unknown."""
+    vid = youtube_video_id(url)
+    if not vid:
+        return None
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(
+        f"https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{vid}&format=json",
+        headers={"User-Agent": "Mozilla/5.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return 200 <= resp.status < 300
+    except urllib.error.HTTPError as exc:
+        if exc.code in (400, 401, 403, 404):
+            return False
+        return None
+    except Exception:
+        return None
+
+
+# Errors that mean the video itself is gone/private (still re-checked across clients and via oEmbed).
+_YT_GONE_MARKERS = (
+    "video unavailable", "private video", "has been removed", "does not exist",
+    "account associated with this video has been terminated", "removed by the uploader",
+)
+_YT_BOT_MARKERS = ("sign in to confirm", "confirm you", "not a bot", "captcha")
+
+
+def _youtube_failure_message(url: str, errors: List[str]) -> str:
+    joined = " | ".join(errors)
+    low = joined.lower()
+    public = youtube_publicly_available(url)
+    if public is False or (public is None and any(k in low for k in _YT_GONE_MARKERS) and "isn't available" not in low):
+        return (
+            "This YouTube video isn't available: it looks private, deleted, members-only, or blocked in the download "
+            "server's country. If you can play it yourself, download it, upload it to Google Drive (sharing: "
+            "'Anyone with the link') and send me the Drive link."
+        )
+    if any(k in low for k in _YT_BOT_MARKERS):
+        return (
+            "YouTube blocked the download server with a bot check ('Sign in to confirm you're not a bot') on every "
+            "download method. Please upload the video to Google Drive (sharing: 'Anyone with the link') and send me "
+            "the Drive link, or send the video as a file."
+        )
+    if public is True:
+        return (
+            "YouTube refused to hand this video to the download server right now, although the video is public. "
+            "Please try the link again in a few minutes, or upload the video to Google Drive (sharing: "
+            "'Anyone with the link') and send me the Drive link."
+        )
+    tail = (errors[-1] if errors else "unknown error")[-300:]
+    return (
+        "Couldn't download that YouTube video after trying every download method. Please try again later, or upload "
+        "the video to Google Drive (sharing: 'Anyone with the link') and send me the Drive link. "
+        f"Details: {tail}"
+    )
+
+
 def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> MediaInfo:
-    """Download a YouTube video via yt-dlp in native 16:9 up to 1080p when source permits."""
+    """Download a YouTube video via yt-dlp in native 16:9 up to 1080p when source permits.
+
+    Tries yt-dlp's default clients first, then a series of alternate player clients. A failure on one client
+    (including "This content isn't available", which YouTube returns to some clients / datacenter IPs even for
+    public videos) never stops the loop; every client is tried, with a second pass after a short pause.
+    """
     url = (url or "").strip()
     if not is_youtube_url(url) or url.startswith("-"):
         raise IngestError(f"Invalid or unsupported YouTube URL: {url!r}")
@@ -198,40 +286,40 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
     wdir.mkdir(parents=True, exist_ok=True)
     cookie_file = _write_yt_cookies(wdir)
 
-    # YouTube frequently bot-checks datacenter IPs on the default web client;
-    # cycle alternative player clients first when no YT_COOKIES secret is set.
-    clients: list[Optional[str]] = [None, "mweb,tv,web_safari", "android_vr", "tv_simply,mweb", "ios"] if cookie_file else ["mweb,tv,web_safari", "android_vr", "tv_simply,mweb", "ios", None]
+    # yt-dlp's own default clients (tv, visionos / tv_downgraded as of late 2026) are the most reliable;
+    # alternate clients are fallbacks for bot checks on datacenter IPs.
+    clients: List[Optional[str]] = [
+        None, "default,web_embedded", "tv", "web_safari", "mweb", "android_vr", "web_embedded", "ios",
+    ]
     proxy_url = os.environ.get("YT_PROXY", "").strip()
+    runtime_args = _youtube_runtime_args()
 
     title = ""
     channel = ""
     handle = ""
     out_tmpl = str(wdir / "source.%(ext)s")
-    # Prefer mp4/h264+aac up to max_height without upscaling; fallback cleanly to best <= max_height
     fmt_selector = (
         f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
         f"bestvideo[height<={max_height}]+bestaudio/"
         f"best[height<={max_height}]/best"
     )
 
+    def base_cmd(pc: Optional[str]) -> List[str]:
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-warnings", *runtime_args]
+        if pc:
+            cmd += ["--extractor-args", f"youtube:player_client={pc}"]
+        if cookie_file:
+            cmd += ["--cookies", str(cookie_file)]
+        if proxy_url:
+            cmd += ["--proxy", proxy_url]
+        return cmd
+
+    errors: List[str] = []
+    success = False
     try:
-        # Lightweight metadata fetch (try client fallbacks cleanly)
         for pc in clients:
-            meta_cmd = [
-                sys.executable, "-m", "yt_dlp",
-                "--no-playlist",
-                "--dump-single-json",
-                "--no-warnings",
-            ]
-            if pc:
-                meta_cmd += ["--extractor-args", f"youtube:player_client={pc}"]
-            if cookie_file:
-                meta_cmd += ["--cookies", str(cookie_file)]
-            if proxy_url:
-                meta_cmd += ["--proxy", proxy_url]
-            meta_cmd += ["--", url]
             try:
-                meta_proc = _run(meta_cmd, timeout=90)
+                meta_proc = _run(base_cmd(pc) + ["--dump-single-json", "--skip-download", "--", url], timeout=90)
                 meta = json.loads(meta_proc.stdout)
                 title = str(meta.get("title") or "")
                 channel = str(meta.get("channel") or meta.get("uploader") or "")
@@ -241,51 +329,45 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
             except Exception:
                 continue
 
-        # Media download with multi-client fallback
-        last_err: Optional[Exception] = None
-        for pc in clients:
-            for stale in wdir.glob("source.*"):
+        passes = 2
+        for attempt in range(passes):
+            for pc in clients:
+                _clear_sources(wdir)
+                dl_cmd = base_cmd(pc) + [
+                    "--merge-output-format", "mp4",
+                    "-f", fmt_selector,
+                    "-o", out_tmpl,
+                    "--retries", "3",
+                    "--fragment-retries", "3",
+                    "--", url,
+                ]
                 try:
-                    stale.unlink()
-                except OSError:
-                    pass
-            dl_cmd = [
-                sys.executable, "-m", "yt_dlp",
-                "--no-playlist",
-                "--merge-output-format", "mp4",
-                "-f", fmt_selector,
-                "-o", out_tmpl,
-                "--retries", "3",
-                "--fragment-retries", "3",
-                "--no-warnings",
-            ]
-            if pc:
-                dl_cmd += ["--extractor-args", f"youtube:player_client={pc}"]
-            if cookie_file:
-                dl_cmd += ["--cookies", str(cookie_file)]
-            if proxy_url:
-                dl_cmd += ["--proxy", proxy_url]
-            dl_cmd += ["--", url]
-            try:
-                _run(dl_cmd, timeout=1800)
-                if any(
-                    f.suffix.lower() not in (".part", ".ytdl", ".txt", ".json")
-                    for f in wdir.glob("source.*")
-                ):
-                    last_err = None
-                    break
-            except Exception as exc:
-                last_err = exc
-                continue
-        if last_err is not None:
-            err_text = str(last_err)
-            if "Sign in to confirm you're not a bot" in err_text or "confirm you" in err_text:
-                raise IngestError(
-                    "YouTube blocked GitHub's datacenter IP ('Sign in to confirm you're not a bot') across all player clients. "
-                    "Fix: add a YT_COOKIES secret (cookies.txt from a signed-in YouTube browser session) in GitHub repo Secrets, "
-                    "or send the video as a file upload / Google Drive link."
-                ) from last_err
-            raise IngestError(err_text) from last_err
+                    _run(dl_cmd, timeout=1800)
+                except Exception as exc:
+                    errors.append(f"[{pc or 'default'}] {str(exc)[-300:]}")
+                    continue
+                got = _source_candidates(wdir)
+                if not got:
+                    errors.append(f"[{pc or 'default'}] no output file")
+                    continue
+                try:
+                    probe = probe_media(got[0])
+                except IngestError as exc:
+                    errors.append(f"[{pc or 'default'}] unreadable output: {str(exc)[-200:]}")
+                    continue
+                if not probe.has_audio:
+                    # Video-only output (e.g. SABR/missing audio formats): try another client.
+                    errors.append(f"[{pc or 'default'}] downloaded video without an audio track")
+                    continue
+                success = True
+                break
+            if success:
+                break
+            if attempt + 1 < passes:
+                time.sleep(float(os.environ.get("YT_RETRY_SLEEP", "20") or 0))
+        if not success:
+            _clear_sources(wdir)
+            raise IngestError(_youtube_failure_message(url, errors))
     finally:
         if cookie_file and cookie_file.exists():
             try:
@@ -293,11 +375,7 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
             except OSError:
                 pass
 
-    candidates = sorted(
-        [p for p in wdir.glob("source.*") if p.suffix.lower() not in (".part", ".ytdl", ".txt", ".json")],
-        key=lambda p: p.stat().st_size,
-        reverse=True,
-    )
+    candidates = _source_candidates(wdir)
     if not candidates:
         raise IngestError(f"yt-dlp completed but no output media file was found in {wdir}")
 
@@ -550,6 +628,12 @@ def download_drive(url: str, workdir: str | Path) -> MediaInfo:
         info = probe_media(dest)
     except IngestError as exc:
         raise IngestError(f"The Google Drive file is not a readable video/audio file: {exc}") from exc
+    if not info.has_audio:
+        raise IngestError(
+            "The Google Drive file downloaded fine, but it has no audio track (it looks like a video-only file), "
+            "so there is no speech to transcribe. Please upload the full video with sound to Google Drive "
+            "(sharing: 'Anyone with the link') and send that link."
+        )
     info.source_type = "drive"
     info.source_url = url
     info.extra["drive_file_id"] = fid
