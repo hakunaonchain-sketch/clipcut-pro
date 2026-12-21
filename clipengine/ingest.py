@@ -237,7 +237,8 @@ _YT_GONE_MARKERS = (
     "video unavailable", "private video", "has been removed", "does not exist",
     "account associated with this video has been terminated", "removed by the uploader",
 )
-_YT_BOT_MARKERS = ("sign in to confirm", "confirm you", "not a bot", "captcha")
+_YT_BOT_MARKERS = ("sign in to confirm", "confirm you", "not a bot", "captcha", "cookies-from-browser",
+                   "exporting-youtube-cookies")
 
 
 def _youtube_failure_message(url: str, errors: List[str]) -> str:
@@ -344,7 +345,7 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
                 try:
                     _run(dl_cmd, timeout=1800)
                 except Exception as exc:
-                    errors.append(f"[{pc or 'default'}] {str(exc)[-300:]}")
+                    errors.append(f"[{pc or 'default'}] {str(exc)[:400]}")
                     continue
                 got = _source_candidates(wdir)
                 if not got:
