@@ -34,6 +34,36 @@ jobs:
             echo "CLIENT $pc => ${out:-ok} size=$(stat -c %s /tmp/d.mp4 2>/dev/null) audio=$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 /tmp/d.mp4 2>/dev/null)"
           done
           timeout 100 python -m yt_dlp --remote-components ejs:github -v --skip-download -- "https://www.youtube.com/watch?v=HOvPEbYTPDE" 2>&1 | grep -E "ERROR|playability|pot|JS runtimes" | head -10
+      - name: Engine error details + PO token / alternate routes
+        run: |
+          python - <<'PY'
+          import clipengine.ingest as ing
+          errs = []
+          orig = ing._run
+          def spy(cmd, timeout=1800):
+              try:
+                  return orig(cmd, timeout=timeout)
+              except Exception as e:
+                  if cmd[0] != "ffprobe":
+                      pc = cmd[cmd.index("--extractor-args") + 1] if "--extractor-args" in cmd else "default"
+                      errs.append((pc, str(e)[-260:]))
+                  raise
+          ing._run = spy
+          try:
+              ing.download_youtube("https://www.youtube.com/watch?v=HOvPEbYTPDE", "/tmp/yt3")
+              print("ENGINE OK")
+          except Exception as e:
+              print("ENGINE FAIL:", e)
+          for pc, e in errs:
+              print("ENGINE ERR", pc, "::", e.replace("\n", " "))
+          PY
+          for pc in default mweb android_vr tv web_embedded; do
+            if [ $pc = default ]; then args=""; else args="--extractor-args youtube:player_client=$pc"; fi
+            rm -f /tmp/p.*
+            out=$(timeout 150 python -m yt_dlp --remote-components ejs:github --no-playlist -f "bestvideo[height<=1080]+bestaudio/best" --merge-output-format mp4 -o "/tmp/p.%(ext)s" $args -- "https://www.youtube.com/watch?v=HOvPEbYTPDE" 2>&1 | grep -E "ERROR" | tail -1)
+            echo "RETRY $pc => ${out:-ok} size=$(stat -c %s /tmp/p.mp4 2>/dev/null)"
+          done
+          rm -f /tmp/p.*; timeout 150 python -m yt_dlp --remote-components ejs:github --no-playlist -f "bestaudio/best" -o "/tmp/p.%(ext)s" -- "https://www.youtube.com/watch?v=HOvPEbYTPDE" 2>&1 | grep -E "ERROR" | tail -1; echo "audio-only size=$(stat -c %s /tmp/p.* 2>/dev/null)"
       - name: Ingest end-to-end
         run: |
           python - <<'PY'
