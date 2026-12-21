@@ -675,7 +675,7 @@ def _speaker_label(moment: Moment, speaker_handle: str = "") -> str:
         return sh
     sp = clean_speaker_name(moment.speaker)
     if sp:
-        return sp
+        return sp if sp.startswith("@") else _pengs_capitalize_name(sp)
     return "This speaker"
 
 
@@ -703,17 +703,28 @@ def _render_pattern_hook(
         else:
             hook = f"{speaker} says {t}."
     elif pattern == "explains_why":
-        hook = f"{speaker} explains why {t_no_why}."
+        if re.match(r"^what\b", t, re.IGNORECASE):
+            hook = f"{speaker} explains {t}."
+        else:
+            hook = f"{speaker} explains why {t_no_why}."
     elif pattern == "reveals_misconception":
         hook = f"{speaker} reveals what most people misunderstand about {t_no_why}."
     elif pattern == "breaks_down_how":
-        hook = f"{speaker} breaks down how {t_no_why} actually plays out."
+        if re.search(r"\b(?:became|was|were|is|are|had|has|did|does|made|turned)\b", t_no_why, re.IGNORECASE):
+            hook = f"{speaker} breaks down how {t_no_why}."
+        else:
+            hook = f"{speaker} breaks down how {t_no_why} actually plays out."
     elif pattern == "admits_confession":
         hook = f"{speaker} admits the real truth behind {t_no_why}."
     elif pattern == "warns_cost":
         hook = f"{speaker} warns why {t_no_why} catches people off guard."
     elif pattern == "direct_contrast":
-        hook = f"Most people misread {niche_noun}. {speaker} lays out why {t_no_why}."
+        if speaker == "This speaker":
+            hook = f"{_pengs_sentence_case(t_no_why)}."
+        elif re.match(r"^(?:what|why|how|whether)\b", t_no_why, re.IGNORECASE):
+            hook = f"{speaker} explains {t_no_why}."
+        else:
+            hook = f"{speaker} lays out why {t_no_why}." if not _PENGS_CLAUSE_VERB_RE.search(t_no_why) else f"{speaker} explains how {t_no_why}."
     else:
         hook = f"{speaker} explains why {t_no_why}."
 
@@ -730,18 +741,81 @@ def _render_pattern_hook(
         else:
             hook = f"{speaker} pushes back on the standard narrative around {fallback_topic}."
 
+    hook = _pengs_polish_hook(hook, speaker, t_no_why)
+    if speaker == "This speaker":
+        hook = _pengs_unknown_speaker_hook(hook, t_no_why)
     return _clean_hook_line(hook)
 
 
-def _format_x_caption(hook: str, excerpts: Sequence[str], attribution: str = "") -> str:
+_PENGS_CLAUSE_VERB_RE = re.compile(
+    r"\b(?:became|become|was|were|is|are|had|has|have|did|does|made|turned|got|went|changed|bought|sold)\b",
+    re.IGNORECASE,
+)
+
+
+def _pengs_unknown_speaker_hook(hook: str, topic: str) -> str:
+    """Turn 'This speaker says ...' into a concrete story lead-in (his winning unnamed-speaker posts)."""
+    h = re.sub(r"^This speaker\s+", "", hook).strip()
+    h = re.sub(
+        r"^(?:says|explains why|explains|reveals what most people misunderstand about|reveals|"
+        r"breaks down how|admits the real truth behind|admits|warns why|warns|pushes back on the standard narrative around)\s+",
+        "",
+        h,
+        flags=re.IGNORECASE,
+    ).strip()
+    h = re.sub(r"^this moment look completely different once you see\s+", "", h, flags=re.IGNORECASE)
+    if re.match(r"^most people\b", h, re.IGNORECASE):
+        h = topic or h
+    if len(h.split()) < 4 or re.search(r"\b(?:off guard|puts it plainly)\b", h, re.IGNORECASE):
+        h = topic or h
+    h = h.rstrip(".")
+    if re.match(r"^(?:why|how)\b", h, re.IGNORECASE) and len(h.split()) >= 4:
+        h = re.sub(r"^(?:why|how)\s+", "", h, flags=re.IGNORECASE).strip()
+    if not h:
+        return hook
+    return _pengs_sentence_case(h) + "."
+
+
+def _pengs_polish_hook(hook: str, speaker: str, topic: str) -> str:
+    """Fix template hooks that read badly when the topic is already a full clause.
+
+    Keeps his named-speaker + reporting-verb structure, with clean grammar.
+    """
+    t = (topic or "").strip().rstrip(".")
+    if not t or speaker == "This speaker":
+        return hook
+    clause = bool(_PENGS_CLAUSE_VERB_RE.search(t))
+    wh = re.match(r"^(what|why|how|whether)\b", t, re.IGNORECASE)
+    low = hook.lower()
+    sp = speaker.lower()
+    if f"{sp} admits the real truth behind " in low and (clause or wh):
+        return f"{speaker} explains {t}." if wh else f"{speaker} explains how {t}."
+    if f"{sp} warns why " in low and (clause or wh):
+        return f"{speaker} explains {t}." if wh else f"{speaker} explains how {t}."
+    if f"{sp} reveals what most people misunderstand about " in low and wh and wh.group(1).lower() == "what":
+        return f"{speaker} explains {t}."
+    if f"{sp} breaks down how " in low and wh:
+        return f"{speaker} explains {t}."
+    return hook
+
+
+def _format_x_caption(
+    hook: str,
+    excerpts: Sequence[str],
+    attribution: str = "",
+    context: str = "",
+    speaker: str = "",
+) -> str:
+    """@pengs_love layout: hook, optional context sentence, then curly-quoted verbatim paragraphs.
+
+    Attribution is NOT placed in the post; it goes in the self-reply (attribution_reply).
+    """
     parts = [_clean_hook_line(hook)]
     for q in excerpts:
         clean_q = q.strip()
         if clean_q:
             parts.append(f"“{clean_q}”")
-    if attribution.strip():
-        parts.append(attribution.strip())
-    return "\n\n".join(p for p in parts if p).strip()
+    return format_pengs_x_caption("\n\n".join(p for p in parts if p), context=context, speaker=speaker)
 
 
 def _build_short_x_caption(
@@ -755,14 +829,17 @@ def _build_short_x_caption(
     shortest_punch = min(excerpts, key=len) if excerpts else ""
     t_short = _shorten_clause(re.sub(r"^(?:why|how|that)\s+", "", topic, flags=re.IGNORECASE), 70)
     if shortest_punch and len(shortest_punch) <= 135:
-        line1 = f"{speaker} on {t_short}:" if t_short else f"{speaker}:"
+        if speaker == "This speaker":
+            line1 = f"{_pengs_sentence_case(t_short)}." if t_short else ""
+        else:
+            line1 = f"{speaker} on {t_short}." if t_short else f"{speaker} says:"
         parts = [line1, f"“{shortest_punch}”"]
     else:
         niche_hint = niche.matched_signals[0] if niche.matched_signals else niche.label.lower()
         parts = [f"{speaker} makes a sharp point on {niche_hint}: {t_short}."]
-    if attribution.strip():
-        parts.append(attribution.strip())
-    return "\n\n".join(parts).strip()
+    return format_pengs_x_caption(
+        "\n\n".join(parts).strip(), speaker=speaker, allow_context=False
+    )
 
 
 def _build_tiktok_caption(
@@ -809,6 +886,193 @@ def _build_clip_title(speaker: str, topic: str, niche: NicheDetection) -> str:
     return t.capitalize() if t else f"{niche.label} Clip"
 
 
+
+# ---------------------------------------------------------------------------
+# @pengs_love (Hakuna) X style profile — default for every X caption
+# ---------------------------------------------------------------------------
+# Derived from 100 recent @pengs_love posts (Dec 10-21, 2026), comparing the top and
+# bottom video-clip posts by impressions:
+# - Winners: capitalised, news-style hook naming the speaker + a reporting verb
+#   ("Jeff Teague says one conversation about a $300 Louis Vuitton belt changed how he
+#   looked at money." — his best clip), often followed by ONE short context sentence,
+#   then a few short verbatim quote paragraphs in curly quotes, blank-line separated,
+#   with no speaker labels, hashtags or emojis.
+# - Losers: lowercase starts, vague/unnamed openers ("Trader gave back...", "He went
+#   out..."), run-on or garbled hooks, generic "Context:" filler lines, walls of quotes.
+# - Attribution lives in his self-reply under the post: "via-<show>\n\nft-@a @b".
+
+PENGS_STYLE_PROFILE = "pengs_love"
+PENGS_STYLE_LABEL = "@pengs_love style"
+
+PENGS_STYLE_GUIDE = (
+    "HOUSE STYLE: @pengs_love (Hakuna's own X profile). Match it, upgraded with what performs best there:\n"
+    "- MAIN POST = one hook line, optionally ONE short context sentence, then the verbatim quotes. "
+    "Separate every block with a blank line.\n"
+    "- HOOK: one news-style sentence that names the speaker and uses a reporting verb "
+    "(says, explains, reveals, shows, admits, confesses, warns), then the concrete claim, story or stakes. "
+    "Use specific details from the clip (dollar amounts, numbers, names, outcomes) when they are in the transcript. "
+    "Example of his best clip hook: \"Jeff Teague says one conversation about a $300 Louis Vuitton belt changed how he looked at money.\"\n"
+    "- Capitalise the first letter and every person's name in the hook. Keep the hook to one sentence (about 12-32 words). "
+    "No run-ons, no typos, no title-case headline with a colon.\n"
+    "- If the speaker's real name is unknown, open with a concrete story lead-in about what happens "
+    "(e.g. \"A full-time nurse brings home $5,200 a month while facing $130,000 in debt\") — never a vague \"Trader...\", \"He...\" or \"POV:\".\n"
+    "- CONTEXT SENTENCE (optional): one plain sentence adding the situation or stakes behind the hook. "
+    "Do NOT start it with \"Context:\". Skip it if it only repeats the hook.\n"
+    "- QUOTES: 2-4 short verbatim quote paragraphs (1 is fine for a short clip), each on its own paragraph in curly quotes “ ”, "
+    "in transcript order, no speaker labels (never \"Host:\" / \"Guest:\" / \"Name:\"). Prefer clean punchlines over long rambling stretches.\n"
+    "- No hashtags, no emojis, no links, no @handles in the main post.\n"
+    "- ATTRIBUTION: never put ft./via lines inside the main post. Attribution goes in a separate self-reply.\n"
+)
+
+_PENGS_ATTR_LINE_RE = re.compile(r"^\s*(?:via|ft)\s*[-.:]", re.IGNORECASE)
+_PENGS_SPEAKER_LABEL_RE = re.compile(
+    r"^(?:host|guest|speaker(?:\s*\d+)?|interviewer|interviewee|[A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*){0,3})\s*:\s*(?=[“\"])"
+)
+_PENGS_GENERIC_CONTEXT_RE = re.compile(
+    r"\b(?:lays? out the full context|full context behind|the exchange|why the outcome mattered|"
+    r"this clip|in this moment)\b",
+    re.IGNORECASE,
+)
+_PENGS_SMALL_WORDS = {"of", "the", "and", "a", "an", "in", "on", "for", "to", "with", "de", "da", "von"}
+
+
+def _pengs_capitalize_name(name: str) -> str:
+    """Capitalise lowercase words of a person's name ('chris koerner' -> 'Chris Koerner')."""
+    words = (name or "").split()
+    out = []
+    for i, w in enumerate(words):
+        if w.startswith("@") or not w[:1].islower() or (i > 0 and w.lower() in _PENGS_SMALL_WORDS):
+            out.append(w)
+        else:
+            out.append(w[:1].upper() + w[1:])
+    return " ".join(out)
+
+
+def _pengs_sentence_case(line: str) -> str:
+    line = (line or "").strip()
+    if line and line[0].islower():
+        line = line[0].upper() + line[1:]
+    return line
+
+
+def _clean_show_name(source_channel: str) -> str:
+    name = re.sub(r"\s+", " ", (source_channel or "").strip()).strip(" -|")
+    if not name or len(name) > 60 or name.lower().startswith("http"):
+        return ""
+    return name
+
+
+def build_pengs_self_reply(
+    source_channel: str = "",
+    verified_handles: Iterable[str] = (),
+) -> str:
+    """Build the @pengs_love self-reply attribution: 'via-<show>\\n\\nft-@a @b'.
+
+    The ft- line only ever contains verified handles; with no show and no verified
+    handles the reply is empty (never invented).
+    """
+    show = _clean_show_name(source_channel)
+    handles: List[str] = []
+    seen: set[str] = set()
+    for raw in verified_handles or ():
+        h = _normalize_verified_handle(raw)
+        if h and h.lower() not in seen:
+            seen.add(h.lower())
+            handles.append(h)
+    lines: List[str] = []
+    if show:
+        lines.append(f"via-{show}")
+    if handles:
+        lines.append("ft-" + " ".join(handles[:3]))
+    return "\n\n".join(lines)
+
+
+def _pengs_context_line(moment: Moment, hook: str, excerpts: Sequence[str]) -> str:
+    """One plain context sentence from the moment's 'why interesting', if it adds something."""
+    why = re.sub(r"\s+", " ", (moment.why_interesting or "").strip())
+    why = re.sub(r"^context\s*:\s*", "", why, flags=re.IGNORECASE)
+    if len(why) < 28 or len(why) > 200 or contains_unsafe_language(why):
+        return ""
+    if _PENGS_GENERIC_CONTEXT_RE.search(why):
+        return ""
+    why_tokens = _content_tokens(why)
+    hook_tokens = _content_tokens(hook)
+    if why_tokens and len(why_tokens & hook_tokens) / len(why_tokens) >= 0.6:
+        return ""
+    if hook_repeats_transcript(why, excerpts):
+        return ""
+    line = _pengs_sentence_case(why)
+    if line[-1] not in ".!?":
+        line += "."
+    return line
+
+
+def format_pengs_x_caption(
+    caption: str,
+    *,
+    context: str = "",
+    speaker: str = "",
+    allow_context: bool = True,
+) -> str:
+    """Reshape an X caption into the @pengs_love layout without changing any quoted words.
+
+    hook / optional context / “quote” paragraphs, blank-line separated, curly quotes,
+    no speaker labels, no ft./via attribution lines inside the post, capitalised opening.
+    """
+    text = (caption or "").replace("\r\n", "\n").strip()
+    if not text:
+        return ""
+    kept_lines: List[str] = []
+    for ln in text.splitlines():
+        if _PENGS_ATTR_LINE_RE.match(ln):
+            continue
+        kept_lines.append(_PENGS_SPEAKER_LABEL_RE.sub("", ln.strip()))
+    text = "\n".join(kept_lines)
+
+    quotes = [q.strip() for q in extract_quoted_strings(text) if q.strip()]
+    prose = QUOTE_RE.sub("\n\n", text)
+    paras: List[str] = []
+    for para in re.split(r"\n\s*\n", prose):
+        para = re.sub(r"\s+", " ", para).strip().strip("“”\" ").strip()
+        para = re.sub(r"^context\s*:\s*", "", para, flags=re.IGNORECASE).strip()
+        if para and para not in paras:
+            paras.append(para)
+
+    if len(paras) == 1:
+        two = re.match(r"^(.{25,}?[.!?])\s+([A-Z].{15,})$", paras[0])
+        if (
+            two
+            and not two.group(1).endswith(("Mr.", "Dr.", "St."))
+            and re.search(r"\b(?:says?|explains?|reveals?|shows?|admits?|confess(?:es)?|warns?|tells?|believes?)\b", two.group(1), re.IGNORECASE)
+        ):
+            paras = [two.group(1), two.group(2)]
+
+    parts: List[str] = []
+    if paras:
+        hook = paras[0]
+        sp = (speaker or "").strip()
+        if sp and sp != "This speaker" and not sp.startswith("@"):
+            fixed = _pengs_capitalize_name(sp)
+            hook = re.sub(r"\b" + re.escape(sp) + r"\b", fixed, hook, flags=re.IGNORECASE)
+        hook = _pengs_sentence_case(hook)
+        parts.append(hook)
+        extra = ""
+        if allow_context:
+            if len(paras) > 1:
+                extra = paras[1]
+            elif context.strip():
+                extra = context.strip()
+            if extra and _PENGS_GENERIC_CONTEXT_RE.search(extra):
+                extra = ""
+            if extra and extra.lower().rstrip(".") == hook.lower().rstrip("."):
+                extra = ""
+        if extra:
+            parts.append(_pengs_sentence_case(extra))
+    for q in quotes:
+        parts.append(f"“{q}”")
+    return "\n\n".join(parts).strip()
+
+
 # ---------------------------------------------------------------------------
 # PART 6: Multiple Caption Generation (CaptionPack)
 # ---------------------------------------------------------------------------
@@ -820,9 +1084,9 @@ RECOMMENDED_KEY_MAP: Dict[str, str] = {
 }
 
 PACK_STYLE_LABELS: Dict[str, str] = {
-    "best_x": "Best X",
-    "alt_x": "Alternative X",
-    "short_x": "Short X",
+    "best_x": "Best X · @pengs_love style",
+    "alt_x": "Alternative X · @pengs_love style",
+    "short_x": "Short X · @pengs_love style",
 }
 
 
@@ -844,6 +1108,8 @@ class CaptionPack:
     verbatim_excerpts: List[str] = field(default_factory=list)
     attribution: str = ""
     engine: str = "deterministic"
+    attribution_reply: str = ""
+    style_profile: str = PENGS_STYLE_PROFILE
 
     @property
     def recommended_key(self) -> str:
@@ -863,6 +1129,7 @@ class CaptionPack:
                 "hook_pattern": self.hook_pattern,
                 "verbatim_excerpts": list(self.verbatim_excerpts),
                 "attribution": self.attribution,
+                "attribution_reply": self.attribution_reply,
                 "niche": self.niche,
             },
             "alt_x": {
@@ -872,6 +1139,7 @@ class CaptionPack:
                 "hook_pattern": self.alternative_hook_pattern,
                 "verbatim_excerpts": list(self.verbatim_excerpts),
                 "attribution": self.attribution,
+                "attribution_reply": self.attribution_reply,
                 "niche": self.niche,
             },
             "short_x": {
@@ -880,6 +1148,7 @@ class CaptionPack:
                 "caption": self.short_x_caption,
                 "verbatim_excerpts": list(self.verbatim_excerpts[:1]),
                 "attribution": self.attribution,
+                "attribution_reply": self.attribution_reply,
                 "niche": self.niche,
             },
         }
@@ -902,6 +1171,8 @@ class CaptionPack:
             "alternative_hook_pattern": self.alternative_hook_pattern,
             "verbatim_excerpts": list(self.verbatim_excerpts),
             "attribution": self.attribution,
+            "attribution_reply": self.attribution_reply,
+            "style_profile": self.style_profile,
             "engine": self.engine,
         }
 
@@ -937,14 +1208,15 @@ def _build_llm_prompts(
         else "Vary opening structures naturally across clips."
     )
     attr_note = (
-        f"Verified attribution line you MAY append at the end of X captions: '{attribution}'."
-        if attribution
-        else "NO verified X handles are known. Do NOT include any 'ft. @...' line and NEVER invent handles."
+        "Do NOT put any ft./via attribution line or @handles inside the X captions; attribution is posted "
+        "separately as a self-reply in the @pengs_love format. NEVER invent handles."
     )
 
     system_prompt = (
         "You are an experienced human X clipper and short-form editorial writer.\n"
         "You write natural, sharp, high-curiosity captions—never generic AI fluff.\n\n"
+        + PENGS_STYLE_GUIDE
+        + "\n"
         "STRICT EDITORIAL PRINCIPLES (all 13 mandatory):\n"
         "1. Opening must create immediate curiosity.\n"
         "2. Reader understands the topic immediately.\n"
@@ -965,9 +1237,9 @@ def _build_llm_prompts(
         f"NICHE GUIDANCE: {niche.editorial_guidance}\n"
         f"{attr_note}\n\n"
         "Return STRICT JSON with keys:\n"
-        "- best_x_caption: string (opening hook + 1-3 exact verbatim quotes in curly quotes + optional verified ft. line)\n"
+        "- best_x_caption: string (@pengs_love layout: hook line + optional one context sentence + 2-4 exact verbatim quotes in curly quotes, blank-line separated, no attribution)\n"
         "- alternative_x_caption: string (a GENUINELY DIFFERENT editorial angle and different opening structure, not a rewording)\n"
-        "- short_x_caption: string (concise 1-2 line X caption for when a long transcript is unnecessary)\n"
+        "- short_x_caption: string (concise @pengs_love short post: one hook line + the single strongest verbatim quote)\n"
         "- tiktok_caption: string (short, natural, discovery-friendly)\n"
         "- video_hook: string (4-10 word opening on-screen text overlay for first 3 seconds, or empty string if unnecessary)\n"
         "- clip_title: string (short internal title stating the clip's central idea)\n"
@@ -998,6 +1270,7 @@ def _deterministic_caption_pack(
     excerpts: List[str],
     attribution: str,
     used_hook_patterns: Sequence[str],
+    attribution_reply: str = "",
 ) -> CaptionPack:
     tracker = HookPatternTracker(used_hook_patterns)
     topic = _topic_phrase(moment, niche, excerpts)
@@ -1008,9 +1281,11 @@ def _deterministic_caption_pack(
     best_hook = _render_pattern_hook(best_pattern, speaker, topic, niche, excerpts)
     alt_hook = _render_pattern_hook(alt_pattern, speaker, topic, niche, excerpts)
 
-    best_x = _format_x_caption(best_hook, excerpts, attribution=attribution)
+    context = _pengs_context_line(moment, best_hook, excerpts)
+    best_x = _format_x_caption(best_hook, excerpts, context=context, speaker=speaker)
     alt_excerpts = excerpts[1:] if len(excerpts) >= 3 else excerpts
-    alt_x = _format_x_caption(alt_hook, alt_excerpts, attribution=attribution)
+    alt_context = _pengs_context_line(moment, alt_hook, alt_excerpts)
+    alt_x = _format_x_caption(alt_hook, alt_excerpts, context=alt_context, speaker=speaker)
 
     if captions_too_similar(best_x, alt_x):
         for candidate_pat in HOOK_PATTERNS:
@@ -1019,11 +1294,11 @@ def _deterministic_caption_pack(
             cand_hook = _render_pattern_hook(
                 candidate_pat,
                 speaker,
-                f"the overlooked reality of {niche.label.lower()}",
+                topic,
                 niche,
                 alt_excerpts,
             )
-            cand_x = _format_x_caption(cand_hook, alt_excerpts, attribution=attribution)
+            cand_x = _format_x_caption(cand_hook, alt_excerpts, context=alt_context, speaker=speaker)
             if not captions_too_similar(best_x, cand_x):
                 alt_pattern = candidate_pat
                 alt_x = cand_x
@@ -1032,7 +1307,8 @@ def _deterministic_caption_pack(
     short_x = _build_short_x_caption(speaker, excerpts, topic, niche, attribution=attribution)
     if captions_too_similar(short_x, best_x):
         short_ex = [min(excerpts, key=len)] if excerpts else []
-        short_x = _format_x_caption(f"{speaker}:", short_ex, attribution=attribution)
+        short_hook = f"{speaker} says {topic}." if topic and speaker != "This speaker" else _pengs_sentence_case(topic or speaker)
+        short_x = _format_x_caption(short_hook, short_ex, speaker=speaker)
 
     tiktok = _build_tiktok_caption(speaker, topic, niche, excerpts)
     video_hook = _build_video_hook(topic, excerpts, niche)
@@ -1054,7 +1330,8 @@ def _deterministic_caption_pack(
         hook_pattern=best_pattern,
         alternative_hook_pattern=alt_pattern,
         verbatim_excerpts=list(excerpts),
-        attribution=attribution,
+        attribution=attribution_reply or attribution,
+        attribution_reply=attribution_reply,
         engine="deterministic",
     )
 
@@ -1108,10 +1385,13 @@ def generate_caption_pack(
         source_handle=source_handle,
         metadata=meta,
     )
+    attribution_reply = build_pengs_self_reply(source_channel, verified_handles)
     speaker = _speaker_label(moment, speaker_handle=speaker_handle)
     used_list = list(used_hook_patterns or [])
 
-    fallback = _deterministic_caption_pack(moment, niche, speaker, excerpts, attribution, used_list)
+    fallback = _deterministic_caption_pack(
+        moment, niche, speaker, excerpts, attribution, used_list, attribution_reply=attribution_reply
+    )
 
     has_keys = bool((os.environ.get("GROQ_API_KEY") or "").strip() or (os.environ.get("GEMINI_API_KEY") or "").strip())
     caller = llm_fn if llm_fn is not None else (call_llm_json if (use_llm and has_keys) else None)
@@ -1155,6 +1435,11 @@ def generate_caption_pack(
         quotes = extract_quoted_strings(cleaned)
         if hook_repeats_transcript(first_line, quotes):
             return None
+        shaped = format_pengs_x_caption(cleaned, speaker=speaker, allow_context=require_quotes)
+        if shaped and not validate_intelligence_caption(
+            shaped, tx, require_quotes=require_quotes, verified_handles=verified_handles
+        ):
+            return shaped
         return cleaned
 
     used_llm = False
@@ -1183,11 +1468,13 @@ def generate_caption_pack(
             alt_hook = _render_pattern_hook(
                 alt_pat,
                 speaker,
-                f"the real takeaway on {niche.label.lower()}",
+                topic,
                 niche,
                 excerpts,
             )
-            alt_x = _format_x_caption(alt_hook, excerpts, attribution=attribution)
+            alt_x = _format_x_caption(
+                alt_hook, excerpts, context=_pengs_context_line(moment, alt_hook, excerpts), speaker=speaker
+            )
 
     short_x = _sanitize_x(raw.get("short_x_caption"), require_quotes=False)
     if (
@@ -1248,7 +1535,8 @@ def generate_caption_pack(
         hook_pattern=best_pat,
         alternative_hook_pattern=alt_pat,
         verbatim_excerpts=list(excerpts),
-        attribution=attribution,
+        attribution=attribution_reply or attribution,
+        attribution_reply=attribution_reply,
         engine="llm" if used_llm else "deterministic",
     )
 
@@ -1287,4 +1575,17 @@ def format_caption_pack_message(pack: Dict[str, Any], job_id: str = "", moment_r
         "6. CLIP TITLE",
         pack.get("clip_title", ""),
     ]
+    reply = (pack.get("attribution_reply") or "").strip()
+    if reply:
+        lines += [
+            "",
+            "SELF-REPLY (post this as a reply under your X post, @pengs_love style)",
+            reply,
+        ]
+    else:
+        lines += [
+            "",
+            "SELF-REPLY: add via-<show> and ft-@handles yourself if you know them (handles are never guessed).",
+        ]
+    lines += ["", "Style: @pengs_love (Hakuna) X style"]
     return "\n".join(lines).strip()

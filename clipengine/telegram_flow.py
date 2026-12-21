@@ -200,6 +200,11 @@ def format_moment_card(
         f"Explanation: {m.score_explanation}",
         f"Verbatim transcript:\n{m.verbatim_transcript[:1200]}",
         f"\n--- X Caption ({style_label}) ---\n{active_caption.get('caption', '')}",
+        *(
+            [f"\n--- Self-reply (attribution, @pengs_love style) ---\n{(caption_pack or {}).get('attribution_reply', '')}"]
+            if (caption_pack or {}).get("attribution_reply") and style in PACK_STYLE_LABELS
+            else []
+        ),
         f"\nNote: {m.score_disclaimer}",
     ])
     return "\n".join(lines)
