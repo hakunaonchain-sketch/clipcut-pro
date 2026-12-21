@@ -1468,7 +1468,7 @@ def generate_caption_pack(
             alt_hook = _render_pattern_hook(
                 alt_pat,
                 speaker,
-                topic,
+                _topic_phrase(moment, niche, excerpts),
                 niche,
                 excerpts,
             )

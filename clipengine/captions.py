@@ -1,4 +1,4 @@
-"""X Caption Router, Caption Intelligence Pack, Style Switcher (yonann / katsuxbt / hybrid), Hook Picker, and Editor."""
+"""X Caption Router, Premium X Caption Engine, Caption Intelligence Pack, Style Switcher, Hook Picker, and Editor."""
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
@@ -12,6 +12,18 @@ from .caption_intelligence import (
 )
 from .caption_katsuxbt import generate_katsuxbt_caption
 from .caption_rules import CaptionValidationError, validate_x_caption
+from .caption_x_premium import (
+    CaptionQCResult,
+    CategoryDetection,
+    PremiumXCaption,
+    detect_clip_category,
+    evaluate_caption_quality,
+    format_premium_x_caption,
+    generate_premium_x_caption,
+    regenerate_premium_x_hook,
+    segment_original_transcript,
+    verify_exact_transcript_preservation,
+)
 from .caption_yonann import generate_yonann_caption
 from .moments import Moment
 
@@ -70,7 +82,7 @@ def select_yonann_hook(yonann_payload: Dict[str, Any], hook_index: int) -> Dict[
     idx = max(0, min(len(hooks) - 1, int(hook_index)))
     updated = dict(yonann_payload)
     updated["selected_hook_index"] = idx
-    updated["caption"] = "\n\n".join([hooks[idx].strip().rstrip("."), *[f"“{q}”" for q in excerpts]]).strip()
+    updated["caption"] = "\n\n".join([hooks[idx].strip().rstrip("."), *[f"\u201c{q}\u201d" for q in excerpts]]).strip()
     return updated
 
 
@@ -94,12 +106,22 @@ def apply_manual_caption_edit(
 __all__ = [
     "CAPTION_STYLES",
     "CaptionPack",
+    "CaptionQCResult",
+    "CategoryDetection",
+    "PremiumXCaption",
     "apply_manual_caption_edit",
+    "detect_clip_category",
     "detect_niche",
+    "evaluate_caption_quality",
     "format_caption_pack_message",
+    "format_premium_x_caption",
     "generate_all_caption_styles",
     "generate_caption",
     "generate_caption_pack",
+    "generate_premium_x_caption",
+    "regenerate_premium_x_hook",
+    "segment_original_transcript",
     "select_yonann_hook",
     "switch_caption_style",
+    "verify_exact_transcript_preservation",
 ]

@@ -14,6 +14,7 @@ from .caption_intelligence import (
     generate_caption_pack,
 )
 from .caption_shortform import generate_shortform_copy
+from .caption_x_premium import generate_premium_x_caption, regenerate_premium_x_hook
 from .captions import (
     apply_manual_caption_edit,
     generate_all_caption_styles,
@@ -47,14 +48,14 @@ def normalize_command_text(text: str) -> str:
 
 CLIP_COMMANDS = (
     "/start", "/help", "/status", "/cancel",
-    "/clip", "/queue", "/editsubs", "/editcaption", "/captionpack", "/shortscopy",
+    "/clip", "/queue", "/editsubs", "/editcaption", "/captionpack", "/reghook", "/shortscopy",
     "/sources", "/addsource", "/removesource", "/prioritize", "/prioritizesource", "/checksources",
     "/digest", "/setdigest", "/settings", "/setlimit", "/setfreq",
 )
 
 TG_DOWNLOAD_LIMIT = 20 * 1024 * 1024
 
-HELP_TEXT = "ClipCut Pro: automated podcast / interview clipping.\n\nSend me a video and I'll find the best standalone moments, rank them 0-100, and send previews, exports and captions. You can simply paste or upload, no command needed:\n- a YouTube link\n- an X / Twitter post link\n- a Google Drive link (sharing set to 'Anyone with the link')\n- a video file (up to 20 MB; bigger files: send a Google Drive link)\n\n/clip <url>  same as pasting the link\n/queue  view clip jobs\n/status  what is queued or running\n/cancel [job_id]  cancel queued (not yet started) jobs\n/editsubs <job_id> <moment_idx> <text>  edit subtitle cues\n/editcaption <job_id> <moment_idx> <text>  edit the active X caption\n/captionpack <job_id> <moment_idx>  Full 6-variant Caption Intelligence Pack\n/shortscopy <job_id> <moment_idx>  TikTok & YouTube Shorts copy\n/sources, /addsource, /removesource, /prioritizesource, /checksources  monitored YouTube channels\n/digest, /settings, /setlimit <N>, /setfreq <hours>  daily clipping digest (human approval only)\n\nEach moment card has buttons: Preview Clip, Export 1080p Raw, Export + Subtitles, Edit/Remove Subtitles, Best X / Alt X / Short X / Caption Pack (6), Yonan / Katsu / Hybrid Style, Hook 1 / 2 / 3, Edit Caption, TikTok & Shorts Copy."
+HELP_TEXT = "ClipCut Pro: automated podcast / interview clipping.\n\nSend me a video and I'll find the best standalone moments, rank them 0-100, and send previews, exports and captions. You can simply paste or upload, no command needed:\n- a YouTube link\n- an X / Twitter post link\n- a Google Drive link (sharing set to 'Anyone with the link')\n- a video file (up to 20 MB; bigger files: send a Google Drive link)\n\n/clip <url>  same as pasting the link\n/queue  view clip jobs\n/status  what is queued or running\n/cancel [job_id]  cancel queued (not yet started) jobs\n/editsubs <job_id> <moment_idx> <text>  edit subtitle cues\n/editcaption <job_id> <moment_idx> <text>  edit the active X caption\n/captionpack <job_id> <moment_idx>  Full 6-variant Caption Intelligence Pack\n/reghook <job_id> <moment_idx>  Regenerate a stronger X hook (keeps original transcript unchanged)\n/shortscopy <job_id> <moment_idx>  TikTok & YouTube Shorts copy\n/sources, /addsource, /removesource, /prioritizesource, /checksources  monitored YouTube channels\n/digest, /settings, /setlimit <N>, /setfreq <hours>  daily clipping digest (human approval only)\n\nEach moment card has buttons: Preview Clip, Export 1080p Raw, Export + Subtitles, Edit/Remove Subtitles, Best X / Alt X / Short X / Caption Pack (6), Yonan / Katsu / Hybrid Style, Hook 1 / 2 / 3, Edit Caption, TikTok & Shorts Copy."
 
 
 def _media_attachment(m: dict):
@@ -143,6 +144,10 @@ def build_moment_keyboard(job_id: str, moment_idx: int, active_style: str = "bes
             {"text": "Remove Subtitles", "callback_data": f"ce:rmsub:{job_id}:{moment_idx}"},
         ],
         [
+            {"text": ("* " if active_style == "premium_x" else "") + "Premium X", "callback_data": f"ce:premx:{job_id}:{moment_idx}"},
+            {"text": "\U0001f504 Regenerate hook", "callback_data": f"ce:reghook:{job_id}:{moment_idx}"},
+        ],
+        [
             {"text": ("* " if active_style == "best_x" else "") + "Best X", "callback_data": f"ce:pack:{job_id}:{moment_idx}:best_x"},
             {"text": ("* " if active_style == "alt_x" else "") + "Alt X", "callback_data": f"ce:pack:{job_id}:{moment_idx}:alt_x"},
             {"text": ("* " if active_style == "short_x" else "") + "Short X", "callback_data": f"ce:pack:{job_id}:{moment_idx}:short_x"},
@@ -174,8 +179,8 @@ def format_moment_card(
     active_caption: Dict[str, Any],
     caption_pack: Optional[Dict[str, Any]] = None,
 ) -> str:
-    style = active_caption.get("style", "best_x")
-    style_label = PACK_STYLE_LABELS.get(style, style)
+    style = active_caption.get("style", "premium_x")
+    style_label = "Premium X" if style == "premium_x" else PACK_STYLE_LABELS.get(style, style)
     lines = [
         f"Moment #{m.overall_ranking} (Job {job_id}, idx {moment_idx})",
     ]
@@ -202,7 +207,7 @@ def format_moment_card(
         f"\n--- X Caption ({style_label}) ---\n{active_caption.get('caption', '')}",
         *(
             [f"\n--- Self-reply (attribution, @pengs_love style) ---\n{(caption_pack or {}).get('attribution_reply', '')}"]
-            if (caption_pack or {}).get("attribution_reply") and style in PACK_STYLE_LABELS
+            if (caption_pack or {}).get("attribution_reply") and (style in PACK_STYLE_LABELS or style == "premium_x")
             else []
         ),
         f"\nNote: {m.score_disclaimer}",
@@ -289,10 +294,20 @@ class ClipEngineTelegramController:
         moments_data: List[Dict[str, Any]] = []
         caption_failures: List[str] = []
         used_hook_patterns: List[str] = []
+        used_premium_patterns: List[str] = []
         for idx, m in enumerate(moments):
             if not (m.verbatim_transcript or "").strip():
                 caption_failures.append("moment had no spoken text")
                 continue
+            seg_texts: Optional[List[str]] = None
+            if getattr(tx, "segments", None) and m.segment_end_id >= m.segment_start_id >= 0:
+                sliced = [
+                    (s.text or "").strip()
+                    for s in tx.segments[m.segment_start_id : m.segment_end_id + 1]
+                    if (s.text or "").strip()
+                ]
+                if sliced:
+                    seg_texts = sliced
             try:
                 styles = generate_all_caption_styles(m, source_channel=info.channel, source_handle=info.channel_handle)
                 pack = generate_caption_pack(
@@ -302,19 +317,32 @@ class ClipEngineTelegramController:
                     source_handle=info.channel_handle,
                     used_hook_patterns=used_hook_patterns,
                 )
+                premium_x = generate_premium_x_caption(
+                    m,
+                    clip_number=len(moments_data) + 1,
+                    source_title=info.title,
+                    source_channel=info.channel,
+                    source_handle=info.channel_handle,
+                    original_segments=seg_texts,
+                    used_patterns=used_premium_patterns,
+                )
             except Exception as exc:
                 # One moment whose captions fail must not sink the whole job when other moments are fine.
                 caption_failures.append(str(exc)[:200])
                 continue
             used_hook_patterns.append(pack.hook_pattern)
+            used_premium_patterns.append(premium_x.hook_pattern)
             merged_captions = dict(styles)
             merged_captions.update(pack.to_caption_entries())
-            default_style = pack.recommended_key if pack.recommended_key in merged_captions else "best_x"
+            merged_captions["premium_x"] = premium_x.to_caption_entry()
+            default_style = "premium_x"
             moments_data.append({
                 "moment": m.to_dict(),
                 "active_style": default_style,
                 "captions": merged_captions,
                 "caption_pack": pack.to_dict(),
+                "premium_x": premium_x.to_dict(),
+                "transcript_segments": list(premium_x.original_captions),
                 "custom_cues": None,
                 "subtitles_enabled": False,
             })
@@ -472,6 +500,13 @@ class ClipEngineTelegramController:
                 self.tg.send_message(chat_id, "Usage: /captionpack <job_id> <moment_idx>")
                 return True
             self._send_caption_pack(chat_id, parts[1], int(parts[2]))
+            return True
+
+        if cmd == "/reghook":
+            if len(parts) < 3 or not parts[2].isdigit():
+                self.tg.send_message(chat_id, "Usage: /reghook <job_id> <moment_idx>")
+                return True
+            self._regenerate_hook(chat_id, parts[1], int(parts[2]))
             return True
 
         if cmd == "/shortscopy":
@@ -713,6 +748,18 @@ class ClipEngineTelegramController:
             )
             return True
 
+        if action == "premx":
+            prem_dict = self._ensure_premium_x(job, entry, m_obj, clip_number=idx + 1)
+            entry["active_style"] = "premium_x"
+            self.queue.update_job(job_id, result=job.result)
+            kb = build_moment_keyboard(job_id, idx, active_style="premium_x")
+            self.tg.send_message(chat_id, prem_dict["caption"], reply_markup=kb)
+            return True
+
+        if action == "reghook":
+            self._regenerate_hook(chat_id, job_id, idx)
+            return True
+
         if action == "pack" and len(parts) >= 5:
             variant = parts[4]
             pack_dict = self._ensure_caption_pack(job, entry, m_obj)
@@ -837,6 +884,57 @@ class ClipEngineTelegramController:
         entry.setdefault("captions", {}).update(pack.to_caption_entries())
         self.queue.update_job(job.job_id, result=job.result)
         return pack_dict
+
+    def _ensure_premium_x(
+        self,
+        job: ClipJob,
+        entry: Dict[str, Any],
+        m_obj: Moment,
+        *,
+        clip_number: int = 1,
+    ) -> Dict[str, Any]:
+        prem_dict = entry.get("premium_x")
+        if prem_dict and prem_dict.get("caption"):
+            return prem_dict
+        media = job.result.get("media") or {}
+        prem = generate_premium_x_caption(
+            m_obj,
+            clip_number=clip_number,
+            source_title=str(media.get("title") or ""),
+            source_channel=str(media.get("channel") or ""),
+            source_handle=str(media.get("channel_handle") or ""),
+            original_segments=entry.get("transcript_segments") or None,
+        )
+        prem_dict = prem.to_dict()
+        entry["premium_x"] = prem_dict
+        entry["transcript_segments"] = list(prem.original_captions)
+        entry.setdefault("captions", {})["premium_x"] = prem.to_caption_entry()
+        self.queue.update_job(job.job_id, result=job.result)
+        return prem_dict
+
+    def _regenerate_hook(self, chat_id: int, job_id: str, idx: int) -> None:
+        job = self.queue.get_job(job_id)
+        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
+            self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
+            return
+        entry = job.result["moments"][idx]
+        m_obj = _reconstruct_moment(entry["moment"])
+        media = job.result.get("media") or {}
+        existing = self._ensure_premium_x(job, entry, m_obj, clip_number=idx + 1)
+        regenerated = regenerate_premium_x_hook(
+            existing,
+            m_obj,
+            source_title=str(media.get("title") or ""),
+            source_channel=str(media.get("channel") or ""),
+            source_handle=str(media.get("channel_handle") or ""),
+        )
+        prem_dict = regenerated.to_dict()
+        entry["premium_x"] = prem_dict
+        entry.setdefault("captions", {})["premium_x"] = regenerated.to_caption_entry()
+        entry["active_style"] = "premium_x"
+        self.queue.update_job(job_id, result=job.result)
+        kb = build_moment_keyboard(job_id, idx, active_style="premium_x")
+        self.tg.send_message(chat_id, prem_dict["caption"], reply_markup=kb)
 
     def _send_caption_pack(self, chat_id: int, job_id: str, idx: int) -> None:
         job = self.queue.get_job(job_id)
