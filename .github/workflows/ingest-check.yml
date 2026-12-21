@@ -25,6 +25,15 @@ jobs:
           python -m yt_dlp --version; deno --version | head -1
       - name: Unit tests
         run: python -m pytest -q
+      - name: Diagnose HOvPEbYTPDE per client
+        run: |
+          for pc in default tv visionos web_safari mweb android_vr web_embedded ios tv_simply android; do
+            if [ $pc = default ]; then args=""; else args="--extractor-args youtube:player_client=$pc"; fi
+            rm -f /tmp/d.*
+            out=$(timeout 150 python -m yt_dlp --remote-components ejs:github --no-playlist -f "bestvideo[height<=1080]+bestaudio/best" --merge-output-format mp4 -o "/tmp/d.%(ext)s" $args -- "https://www.youtube.com/watch?v=HOvPEbYTPDE" 2>&1 | grep -E "ERROR|WARNING" | tail -3 | tr '\n' ' ')
+            echo "CLIENT $pc => ${out:-ok} size=$(stat -c %s /tmp/d.mp4 2>/dev/null) audio=$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 /tmp/d.mp4 2>/dev/null)"
+          done
+          timeout 100 python -m yt_dlp --remote-components ejs:github -v --skip-download -- "https://www.youtube.com/watch?v=HOvPEbYTPDE" 2>&1 | grep -E "ERROR|playability|pot|JS runtimes" | head -10
       - name: Ingest end-to-end
         run: |
           python - <<'PY'
