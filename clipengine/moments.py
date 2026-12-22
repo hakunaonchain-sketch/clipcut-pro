@@ -2,6 +2,9 @@
 and 0-100 Editorial Ranking Integration."""
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import json
 import os
 import re
@@ -362,12 +365,25 @@ def detect_moments(
     else:
         chunk_errors: List[Exception] = []
         succeeded_chunks = 0
-        for chunk in chunks:
+        def _one(chunk: List[Segment]):
             sys_p, usr_p = _build_detection_prompts(chunk, title=title, channel=channel, max_candidates=5)
             try:
-                raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
-                succeeded_chunks += 1
+                return _extract_moments_list(caller(sys_p, usr_p)), None
             except Exception as exc:
+                return [], exc
+
+        # ClipCut's fast path: transcript parts are analysed at the same time, results joined in order.
+        workers = max(1, min(len(chunks), int(os.environ.get("MOMENT_WORKERS", "4") or 4)))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                outcomes = list(ex.map(_one, chunks))
+        else:
+            outcomes = [_one(c) for c in chunks]
+        for items, exc in outcomes:
+            if exc is None:
+                raw_candidates.extend(items)
+                succeeded_chunks += 1
+            else:
                 chunk_errors.append(exc)
         if succeeded_chunks == 0 and chunk_errors:
             raise chunk_errors[-1]

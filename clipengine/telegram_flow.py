@@ -215,6 +215,24 @@ def format_moment_card(
     return "\n".join(lines)
 
 
+def number_of(entry: Dict[str, Any]) -> int:
+    return int((entry.get("premium_x") or {}).get("clip_number") or 1)
+
+
+def _renumber_premium(entry: Dict[str, Any], n: int) -> None:
+    """Keep the 'CLIP N' header equal to the card position when an earlier moment had no usable captions."""
+    old_no = number_of(entry)
+    old_h = f"CLIP {old_no} \u00b7 X CAPTION"
+    new_h = f"CLIP {n} \u00b7 X CAPTION"
+    prem = entry.get("premium_x") or {}
+    for holder in (prem, (entry.get("captions") or {}).get("premium_x") or {}):
+        cap = holder.get("caption")
+        if isinstance(cap, str) and cap.startswith(old_h):
+            holder["caption"] = new_h + cap[len(old_h):]
+    if prem:
+        prem["clip_number"] = n
+
+
 class ClipEngineTelegramController:
     def __init__(self, tg_mod: Any, db_path: Optional[Path] = None, max_workers: int = 1) -> None:
         self.tg = tg_mod
@@ -295,10 +313,10 @@ class ClipEngineTelegramController:
         caption_failures: List[str] = []
         used_hook_patterns: List[str] = []
         used_premium_patterns: List[str] = []
-        for idx, m in enumerate(moments):
+        def _captions_for_moment(item):
+            number, m = item
             if not (m.verbatim_transcript or "").strip():
-                caption_failures.append("moment had no spoken text")
-                continue
+                return None, "moment had no spoken text"
             seg_texts: Optional[List[str]] = None
             if getattr(tx, "segments", None) and m.segment_end_id >= m.segment_start_id >= 0:
                 sliced = [
@@ -315,37 +333,58 @@ class ClipEngineTelegramController:
                     source_title=info.title,
                     source_channel=info.channel,
                     source_handle=info.channel_handle,
-                    used_hook_patterns=used_hook_patterns,
+                    used_hook_patterns=list(used_hook_patterns),
                 )
                 premium_x = generate_premium_x_caption(
                     m,
-                    clip_number=len(moments_data) + 1,
+                    clip_number=number,
                     source_title=info.title,
                     source_channel=info.channel,
                     source_handle=info.channel_handle,
                     original_segments=seg_texts,
-                    used_patterns=used_premium_patterns,
+                    used_patterns=list(used_premium_patterns),
                 )
             except Exception as exc:
                 # One moment whose captions fail must not sink the whole job when other moments are fine.
-                caption_failures.append(str(exc)[:200])
-                continue
-            used_hook_patterns.append(pack.hook_pattern)
-            used_premium_patterns.append(premium_x.hook_pattern)
+                return None, str(exc)[:200]
             merged_captions = dict(styles)
             merged_captions.update(pack.to_caption_entries())
             merged_captions["premium_x"] = premium_x.to_caption_entry()
-            default_style = "premium_x"
-            moments_data.append({
-                "moment": m.to_dict(),
-                "active_style": default_style,
-                "captions": merged_captions,
-                "caption_pack": pack.to_dict(),
-                "premium_x": premium_x.to_dict(),
-                "transcript_segments": list(premium_x.original_captions),
-                "custom_cues": None,
-                "subtitles_enabled": False,
-            })
+            return {
+                "entry": {
+                    "moment": m.to_dict(),
+                    "active_style": "premium_x",
+                    "captions": merged_captions,
+                    "caption_pack": pack.to_dict(),
+                    "premium_x": premium_x.to_dict(),
+                    "transcript_segments": list(premium_x.original_captions),
+                    "custom_cues": None,
+                    "subtitles_enabled": False,
+                },
+                "pack_pattern": pack.hook_pattern,
+                "premium_pattern": premium_x.hook_pattern,
+            }, None
+
+        # ClipCut's fast path: caption every moment at the same time (each moment's calls stay in order),
+        # then join results in ranking order. CLIP numbers follow the final card order.
+        items = list(enumerate(moments, 1))
+        workers = max(1, min(len(items), int(os.environ.get("CAPTION_WORKERS", "4") or 4)))
+        if workers > 1 and len(items) > 1:
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="clipcaps") as ex:
+                outcomes = list(ex.map(_captions_for_moment, items))
+        else:
+            outcomes = [_captions_for_moment(it) for it in items]
+        for res, err in outcomes:
+            if res is None:
+                caption_failures.append(err or "caption failed")
+                continue
+            used_hook_patterns.append(res["pack_pattern"])
+            used_premium_patterns.append(res["premium_pattern"])
+            entry = res["entry"]
+            final_no = len(moments_data) + 1
+            if final_no != number_of(entry):
+                _renumber_premium(entry, final_no)
+            moments_data.append(entry)
 
         if not moments_data:
             self.tg.send_message(

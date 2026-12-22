@@ -1,6 +1,8 @@
 """FFmpeg 16:9 Landscape Video Clipping Engine."""
 from __future__ import annotations
 
+import os
+
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -173,7 +175,8 @@ def cut_clip(
         vf_parts.append(f"ass=filename={_escape_ffmpeg_filter_path(ass_path)}")
 
     vf_expr = ",".join(vf_parts)
-    preset = "ultrafast" if preview else "medium"
+    # ClipCut renders finals with the veryfast preset (same CRF, visually identical, much faster encode).
+    preset = "ultrafast" if preview else (os.environ.get("EXPORT_PRESET", "veryfast") or "veryfast")
     crf = "28" if preview else "18"
     audio_bitrate = "128k" if preview else "192k"
 

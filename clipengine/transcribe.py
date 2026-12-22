@@ -6,11 +6,15 @@ Never invents timestamps or words.
 """
 from __future__ import annotations
 
+import base64
+import json
 import os
+import re
 import time
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional, Tuple
 
 import requests
@@ -248,6 +252,77 @@ def build_segments_from_words(
     return segments
 
 
+GEMINI_ASR_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest")
+_GEMINI_ASR_PROMPT = (
+    "Transcribe this audio verbatim in English: every word exactly as spoken, including repeated words and fillers, "
+    "with normal punctuation. Split it into short segments of one sentence or phrase (at most about 12 words). "
+    "Times are seconds from the start of this audio file. "
+    'Return only JSON: {"segments":[{"start":0.0,"end":0.0,"text":""}]}'
+)
+
+
+def _gemini_transcribe_chunk(
+    chunk: AudioChunk,
+    language: Optional[str] = None,
+) -> Tuple[List[dict], str]:
+    """ClipCut's fallback when Groq refuses a chunk: Gemini audio gives sentence-level times; word times are
+    spread across each segment by word length. Raises if no Gemini key or every model fails."""
+    keys = [k for k in ((os.environ.get("GEMINI_API_KEY") or "").strip(), (os.environ.get("GEMINI_API_KEY_2") or "").strip()) if k]
+    if not keys:
+        raise TranscriptionError("no Gemini key")
+    data = base64.b64encode(Path(chunk.path).read_bytes()).decode()
+    models = [m.strip() for m in (os.environ.get("GEMINI_ASR_MODELS") or ",".join(GEMINI_ASR_MODELS)).split(",") if m.strip()]
+    last = "gemini failed"
+    for key in keys:
+        for m in models:
+            try:
+                resp = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                    params={"key": key},
+                    timeout=(10, 150),
+                    json={
+                        "contents": [{"role": "user", "parts": [
+                            {"inline_data": {"mime_type": "audio/mp3", "data": data}},
+                            {"text": _GEMINI_ASR_PROMPT},
+                        ]}],
+                        "generationConfig": {"responseMimeType": "application/json", "temperature": 0, "maxOutputTokens": 32000},
+                    },
+                )
+                if resp.status_code != 200:
+                    last = f"{m}: HTTP {resp.status_code}"
+                    if resp.status_code in (429, 500, 503):
+                        time.sleep(3)
+                    continue
+                txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                segs = json.loads(re.search(r"\{.*\}", txt, re.S).group(0)).get("segments", [])
+            except Exception as exc:
+                last = f"{m}: {type(exc).__name__}"
+                continue
+            words: List[dict] = []
+            for sg in segs:
+                try:
+                    a, b = float(sg["start"]), float(sg["end"])
+                    toks = str(sg["text"]).split()
+                except Exception:
+                    continue
+                if not toks or b <= a:
+                    continue
+                total = sum(len(w) + 1 for w in toks)
+                x = a
+                for w in toks:
+                    d = (b - a) * (len(w) + 1) / total
+                    words.append({
+                        "word": w,
+                        "start": round(chunk.offset_s + x, 3),
+                        "end": round(chunk.offset_s + x + d * 0.92, 3),
+                    })
+                    x += d
+            if len(words) > 5:
+                return words, language or "en"
+            last = f"{m}: empty transcript"
+    raise TranscriptionError(f"Gemini audio transcription failed: {last}")
+
+
 def transcribe_media(
     source_path: str | Path,
     workdir: str | Path,
@@ -267,35 +342,54 @@ def transcribe_media(
     force_local = os.environ.get("FORCE_LOCAL_WHISPER") == "1"
 
     all_raw_words: List[dict] = []
-    engine_used = "faster-whisper"
     detected_lang = language or "en"
 
-    for ch in chunks:
+    def _one_chunk(ch: AudioChunk) -> Tuple[List[dict], str, str]:
+        """Transcribe one chunk: Groq (primary model, then the other Whisper model), then Gemini audio, then local."""
         chunk_words: Optional[List[dict]] = None
+        lang = language or "en"
+        engine = "faster-whisper"
         if api_key and not force_local:
-            try:
-                chunk_words, detected_lang = _groq_transcribe_chunk(
-                    ch, api_key=api_key, model=groq_model, language=language
-                )
-                engine_used = f"groq-{groq_model}"
-            except Exception as exc:
-                # Try whisper-large-v3-turbo if primary model fails, then local fallback
-                if groq_model != "whisper-large-v3-turbo":
-                    try:
-                        chunk_words, detected_lang = _groq_transcribe_chunk(
-                            ch, api_key=api_key, model="whisper-large-v3-turbo", language=language
-                        )
-                        engine_used = "groq-whisper-large-v3-turbo"
-                    except Exception:
-                        chunk_words = None
-                if chunk_words is None:
-                    chunk_words, detected_lang = _local_transcribe_chunk(ch, wdir, language=language)
-                    engine_used = "faster-whisper"
-        else:
-            chunk_words, detected_lang = _local_transcribe_chunk(ch, wdir, language=language)
-            engine_used = "faster-whisper"
+            # ClipCut's fast path: spread chunks over both Groq Whisper models (separate hourly audio caps),
+            # starting with whisper-large-v3-turbo (fastest) unless the caller asked for a specific model.
+            if groq_model == "whisper-large-v3":
+                order = ["whisper-large-v3-turbo", "whisper-large-v3"]
+            else:
+                order = [groq_model]
+            if len(order) > 1 and ch.index % 2 == 1:
+                order = order[::-1]
+            for mdl in order:
+                try:
+                    chunk_words, lang = _groq_transcribe_chunk(ch, api_key=api_key, model=mdl, language=language)
+                    engine = f"groq-{mdl}"
+                    break
+                except Exception:
+                    chunk_words = None
+            if chunk_words is None:
+                try:
+                    chunk_words, lang = _gemini_transcribe_chunk(ch, language=language)
+                    engine = "gemini-audio"
+                except Exception:
+                    chunk_words = None
+        if chunk_words is None:
+            chunk_words, lang = _local_transcribe_chunk(ch, wdir, language=language)
+            engine = "faster-whisper"
+        return chunk_words or [], lang, engine
 
-        all_raw_words.extend(chunk_words or [])
+    # ClipCut's fast path: all chunks are transcribed at the same time, results joined in chunk order.
+    workers = max(1, min(len(chunks), int(os.environ.get("TRANSCRIBE_WORKERS", "4") or 4)))
+    if workers > 1 and len(chunks) > 1 and not (force_local or not api_key):
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            results = list(ex.map(_one_chunk, chunks))
+    else:
+        results = [_one_chunk(ch) for ch in chunks]
+    engines: List[str] = []
+    for chunk_words, lang, engine in results:
+        all_raw_words.extend(chunk_words)
+        detected_lang = lang or detected_lang
+        if engine not in engines:
+            engines.append(engine)
+    engine_used = "+".join(engines) if engines else "faster-whisper"
 
     if not all_raw_words:
         raise TranscriptionError("No speech was detected in the audio.")

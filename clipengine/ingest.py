@@ -340,6 +340,7 @@ def download_youtube(url: str, workdir: str | Path, max_height: int = 1080) -> M
                     "-o", out_tmpl,
                     "--retries", "3",
                     "--fragment-retries", "3",
+                    "--concurrent-fragments", os.environ.get("YT_CONCURRENT_FRAGMENTS", "8"),
                     "--", url,
                 ]
                 try:
@@ -687,6 +688,7 @@ def download_link(url: str, workdir: str | Path, source_type: str = "direct", ma
         "--write-info-json",
         "--retries", "3",
         "--fragment-retries", "3",
+        "--concurrent-fragments", os.environ.get("YT_CONCURRENT_FRAGMENTS", "8"),
         "--no-warnings",
     ]
     if proxy_url:
