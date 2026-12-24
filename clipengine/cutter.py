@@ -53,6 +53,7 @@ def compute_safe_boundaries(
     media_duration: float,
     pad_before_s: float = 0.22,
     pad_after_s: float = 0.24,
+    min_pad_before_s: float = 0.12,
 ) -> Tuple[float, float]:
     if not isinstance(moment, Moment):
         raise CutterError("Cutter requires a validated Moment object; arbitrary timestamps are not allowed.")
@@ -73,7 +74,13 @@ def compute_safe_boundaries(
     avail_before = max(0.0, moment.start_s - prev_word_end)
     avail_after = max(0.0, next_word_start - moment.end_s)
 
-    safe_before = min(pad_before_s, avail_before * 0.65) if prev_word_end > 0 else min(pad_before_s, moment.start_s)
+    if prev_word_end > 0:
+        # Ensure at least ~0.12s leading audio pad when room exists so the opening syllable is never
+        # clipped, while staying strictly after prev_word_end.
+        target_before = min(pad_before_s, max(min_pad_before_s, avail_before * 0.75))
+        safe_before = min(target_before, max(0.0, avail_before - 0.015)) if avail_before > 0.02 else avail_before * 0.5
+    else:
+        safe_before = min(pad_before_s, moment.start_s)
     safe_after = min(pad_after_s, avail_after * 0.65) if next_word_start < media_duration else min(pad_after_s, max(0.0, media_duration - moment.end_s))
 
     clip_start = max(0.0, round(moment.start_s - safe_before, 3))

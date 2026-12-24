@@ -256,6 +256,7 @@ def validate_and_build_moment(
 CLIP_MAX_MOMENT_S = 58.5
 CLIP_MIN_MOMENT_S = 15.0
 _MAX_LEADING_TRIM_S = 12.0
+_MAX_TRAILING_TRIM_S = 10.0
 
 _FILLER_WORDS = {
     "um", "uh", "yeah", "yes", "right", "okay", "ok", "so", "well", "sure", "exactly", "mm", "hmm", "mhm",
@@ -308,6 +309,36 @@ def _is_weak_opening_sentence(sent: Sequence[WordToken], main_speaker: str) -> b
     return False
 
 
+_TRAILING_FILLER_WORDS = _FILLER_WORDS | {
+    "interesting", "makes", "sense", "good", "point", "fair", "enough", "true", "crazy", "wild",
+    "100", "percent", "definitely", "indeed", "agreed", "agree", "great", "awesome", "cool", "gotcha",
+}
+_TRAILING_TRANSITION_RE = re.compile(
+    r"^(?:(?:yeah|yes|right|okay|ok|well|so|interesting|totally|makes sense|good point|fair enough)[,.!\s]+)*"
+    r"(?:let['’]?s\s+(?:move on|talk about|go to|switch|jump to|wrap)|"
+    r"moving on|next question|on that note|speaking of|shifting gears|"
+    r"makes sense|good point|fair enough|that['’]?s (?:interesting|crazy|wild|true|fair)|"
+    r"so interesting|very interesting|super interesting|really interesting)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_weak_trailing_sentence(sent: Sequence[WordToken], main_speaker: str) -> bool:
+    """True for trailing host acknowledgements or topic transitions that dilute the punchline."""
+    text = " ".join(w.word for w in sent).strip()
+    toks = [_norm_word(w.word) for w in sent if _norm_word(w.word)]
+    if not toks:
+        return True
+    if all(t in _TRAILING_FILLER_WORDS for t in toks) and len(toks) <= 6:
+        return True
+    if _TRAILING_TRANSITION_RE.search(text):
+        return True
+    speakers = {w.speaker for w in sent if w.speaker}
+    if main_speaker and speakers and main_speaker not in speakers and len(toks) <= 6:
+        return True
+    return False
+
+
 def tighten_moment_opening(
     moment: "Moment",
     transcript: TranscriptResult,
@@ -351,6 +382,16 @@ def tighten_moment_opening(
     while end_g > 0 and (kept[end_g][-1].end - kept[0][0].start) > max_moment_s:
         if (kept[end_g - 1][-1].end - kept[0][0].start) < min_moment_s:
             break
+        end_g -= 1
+    # Strip trailing host acknowledgements ("Yeah.", "Right.", "Interesting.", "Makes sense.") and
+    # topic transitions ("Interesting, so let's move on...") so the clip lands cleanly on the punchline.
+    trimmed_tail_s = 0.0
+    while end_g > 0 and _is_weak_trailing_sentence(kept[end_g], main_speaker):
+        cand_dur = kept[end_g - 1][-1].end - kept[0][0].start
+        tail_s = kept[end_g][-1].end - kept[end_g][0].start
+        if cand_dur < min_moment_s or trimmed_tail_s + tail_s > _MAX_TRAILING_TRIM_S:
+            break
+        trimmed_tail_s += tail_s
         end_g -= 1
     kept = kept[: end_g + 1]
 
@@ -404,7 +445,14 @@ def _build_detection_prompts(
         "- Prioritize quality over quantity. If nothing is strong, return [].\n"
         "- NEVER invent timestamps or rewrite quotes. Return ONLY exact integer segment_start_id and segment_end_id.\n"
         '- Identify speaker ONLY if clearly named in metadata/transcript; otherwise return "Speaker 1".\n'
-        "- Target clip length: 25 to 120 seconds (hard bounds 15 to 180 seconds).\n\n"
+        "- Target clip length: 25 to 58 seconds (strictly under 60s preferred; hard bounds 15 to 180 seconds).\n"
+        "- STRONGLY REWARD X-native viral triggers (what drives replies, quote-tweets, and link shares):\n"
+        "  1. Concrete numbers or dollar stakes (e.g. '$895 billion', '$1,000 to $66M').\n"
+        "  2. Named companies, billionaires, public figures, or institutions.\n"
+        "  3. Bold definitive predictions, confessions, accusations, or contrarian takes.\n"
+        "  4. Self-contained mini-story (cold viewer needs zero prior podcast context).\n"
+        "  5. Strong first-3-seconds opening line (starts immediately on tension/claim, zero throat-clearing).\n"
+        "  6. Clean punchline/payoff ending (stop right on the speaker's punchline; NEVER include trailing host acknowledgements or transitions like 'Interesting, so let's move on...').\n\n"
         'Return strict JSON: {"moments": [{"segment_start_id": int, "segment_end_id": int, '
         '"speaker": str, "matched_criteria": [str], "why_interesting": str, '
         '"standalone_score": 0-10, "hook_score": 0-10, "shareability_score": 0-10}]}'

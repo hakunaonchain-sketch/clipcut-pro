@@ -220,6 +220,48 @@ def format_moment_card(
     return "\n".join(lines)
 
 
+def _send_tg_message(tg_mod: Any, chat_id: int, text: str, reply_markup=None, reply_to_message_id=None):
+    """Send a Telegram message with optional reply_to_message_id, staying compatible with minimal test stubs."""
+    if reply_to_message_id is not None:
+        try:
+            return tg_mod.send_message(chat_id, text, reply_markup=reply_markup, reply_to_message_id=reply_to_message_id)
+        except TypeError:
+            pass
+    return tg_mod.send_message(chat_id, text, reply_markup=reply_markup)
+
+
+def format_video_delivery_caption(clip_no: int, total: int, m: Moment) -> str:
+    """Compact mobile video caption: Clip 1/N · 44s · Score 86.5/100 + 1-line why-it-hits reason."""
+    header = f"Clip {clip_no}/{total} \u00b7 {round(m.duration_s):.0f}s \u00b7 Score {m.editorial_score:.1f}/100"
+    why = re.sub(r"\s+", " ", (m.why_interesting or "").strip())
+    if why:
+        if len(why) > 160:
+            why = why[:157].rstrip() + "..."
+        return f"{header}\n{why}"
+    return header
+
+
+def extract_copyable_x_caption(entry: Dict[str, Any]) -> str:
+    """Return ONLY the clean, 1-tap copy-paste X caption (hook + blank line + verbatim quotes).
+
+    Contains zero 'Clip 1', zero 'Score', zero headers, and zero metadata labels.
+    """
+    active_style = entry.get("active_style", "premium_x")
+    if active_style == "premium_x":
+        prem = entry.get("premium_x") or {}
+        body = (prem.get("post_body") or "").strip()
+        if body:
+            return body
+        cap = (prem.get("caption") or "").strip()
+        return re.sub(r"^CLIP\s+\d+\s*\u00b7\s*X CAPTION\s*\n\n", "", cap).strip()
+    caps = entry.get("captions") or {}
+    active_cap = caps.get(active_style) or caps.get("premium_x") or caps.get("best_x") or {}
+    if isinstance(active_cap, dict):
+        body = (active_cap.get("post_body") or active_cap.get("caption") or "").strip()
+        return re.sub(r"^CLIP\s+\d+\s*\u00b7\s*X CAPTION\s*\n\n", "", body).strip()
+    return ""
+
+
 def number_of(entry: Dict[str, Any]) -> int:
     return int((entry.get("premium_x") or {}).get("clip_number") or 1)
 
@@ -434,13 +476,69 @@ class ClipEngineTelegramController:
             chat_id,
             f'Job {job.job_id}: found {len(moments_data)} ranked standalone moment(s) from "{info.title or "source"}".',
         )
-        for idx, entry in enumerate(moments_data):
-            m_obj = _reconstruct_moment(entry["moment"])
-            active_style = entry.get("active_style", "best_x")
-            active_cap = entry["captions"].get(active_style) or entry["captions"].get("best_x") or entry["captions"]["yonann"]
-            card = format_moment_card(job.job_id, idx, m_obj, active_cap, caption_pack=entry.get("caption_pack"))
-            kb = build_moment_keyboard(job.job_id, idx, active_style=active_style)
-            self.tg.send_message(chat_id, card, reply_markup=kb)
+
+        src_on_disk = bool(info.source_path and Path(info.source_path).exists())
+        can_send_video = src_on_disk and hasattr(self.tg, "send_video")
+        if can_send_video:
+            # Fast parallel clip rendering (preserves e513b99 pipeline) -> deliver video first with
+            # compact metadata caption, followed immediately by a reply to that exact video containing
+            # ONLY the pure 1-tap copy-paste X caption + inline buttons.
+            out_dir = workdir / "exports"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            total_clips = len(moments_data)
+
+            def _render_one(pair):
+                idx_i, ent_i = pair
+                m_i = _reconstruct_moment(ent_i["moment"])
+                out_f = out_dir / f"export_raw_m{idx_i}.mp4"
+                try:
+                    art_i = render_final_export(info.source_path, m_i, out_f, all_words=tx.words, burn_subtitles=False)
+                    return idx_i, art_i, None
+                except Exception as exc:
+                    return idx_i, None, str(exc)[:200]
+
+            render_workers = max(1, min(total_clips, int(os.environ.get("CUT_WORKERS", "2") or 2)))
+            pairs = list(enumerate(moments_data))
+            if render_workers > 1 and total_clips > 1:
+                with ThreadPoolExecutor(max_workers=render_workers, thread_name_prefix="clipcut") as ex:
+                    rendered = list(ex.map(_render_one, pairs))
+            else:
+                rendered = [_render_one(p) for p in pairs]
+
+            for idx, art, r_err in rendered:
+                entry = moments_data[idx]
+                m_obj = _reconstruct_moment(entry["moment"])
+                active_style = entry.get("active_style", "premium_x")
+                kb = build_moment_keyboard(job.job_id, idx, active_style=active_style)
+                if art is not None:
+                    vid_caption = format_video_delivery_caption(idx + 1, total_clips, m_obj)
+                    vid_resp = self.tg.send_video(chat_id, str(art.video_path), vid_caption, art.width, art.height)
+                    vid_msg_id = None
+                    if isinstance(vid_resp, dict):
+                        vid_msg_id = (vid_resp.get("result") or {}).get("message_id") or vid_resp.get("message_id")
+                    entry["video_message_id"] = vid_msg_id
+                    entry["exported_video_path"] = str(art.video_path)
+                    clean_x_caption = extract_copyable_x_caption(entry)
+                    _send_tg_message(
+                        self.tg,
+                        chat_id,
+                        clean_x_caption,
+                        reply_markup=kb,
+                        reply_to_message_id=vid_msg_id,
+                    )
+                else:
+                    active_cap = entry["captions"].get(active_style) or entry["captions"].get("best_x") or entry["captions"]["yonann"]
+                    card = format_moment_card(job.job_id, idx, m_obj, active_cap, caption_pack=entry.get("caption_pack"))
+                    self.tg.send_message(chat_id, card, reply_markup=kb)
+            self.queue.update_job(job.job_id, status=JobStatus.AWAITING_PREVIEW, result=result)
+        else:
+            for idx, entry in enumerate(moments_data):
+                m_obj = _reconstruct_moment(entry["moment"])
+                active_style = entry.get("active_style", "best_x")
+                active_cap = entry["captions"].get(active_style) or entry["captions"].get("best_x") or entry["captions"]["yonann"]
+                card = format_moment_card(job.job_id, idx, m_obj, active_cap, caption_pack=entry.get("caption_pack"))
+                kb = build_moment_keyboard(job.job_id, idx, active_style=active_style)
+                self.tg.send_message(chat_id, card, reply_markup=kb)
 
         return result
 
@@ -1019,7 +1117,17 @@ class ClipEngineTelegramController:
         entry["active_style"] = "premium_x"
         self.queue.update_job(job_id, result=job.result)
         kb = build_moment_keyboard(job_id, idx, active_style="premium_x")
-        self.tg.send_message(chat_id, prem_dict["caption"], reply_markup=kb)
+        vid_msg_id = entry.get("video_message_id")
+        if vid_msg_id:
+            _send_tg_message(
+                self.tg,
+                chat_id,
+                extract_copyable_x_caption(entry),
+                reply_markup=kb,
+                reply_to_message_id=vid_msg_id,
+            )
+        else:
+            self.tg.send_message(chat_id, prem_dict["caption"], reply_markup=kb)
 
     def _send_caption_pack(self, chat_id: int, job_id: str, idx: int) -> None:
         job = self.queue.get_job(job_id)

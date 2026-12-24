@@ -24,13 +24,17 @@ def _post(url, tries=4, **kw):
 def api(method, **params):
     return _post(f"{_base()}/{method}", json=params, timeout=60).json()
 
-def send_message(chat_id, text, reply_markup=None):
+def send_message(chat_id, text, reply_markup=None, reply_to_message_id=None):
     chunks = [text[i:i + 4000] for i in range(0, len(text), 4000)] or [""]
+    last_resp = None
     for idx, ch in enumerate(chunks):
         params = {"chat_id": chat_id, "text": ch, "disable_web_page_preview": True}
+        if reply_to_message_id is not None and idx == 0:
+            params["reply_to_message_id"] = int(reply_to_message_id)
         if reply_markup is not None and idx == len(chunks) - 1:
             params["reply_markup"] = reply_markup
-        api("sendMessage", **params)
+        last_resp = api("sendMessage", **params)
+    return last_resp
 
 def answer_callback_query(callback_query_id, text=None):
     params = {"callback_query_id": callback_query_id}

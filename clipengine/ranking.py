@@ -36,6 +36,7 @@ PENALTY_NAMES: Tuple[str, ...] = (
     "unnecessary_introductions",
     "depends_on_previous_footage",
     "misleading_or_sensational_framing",
+    "trailing_host_transition",
 )
 
 WEAK_OPENING_RE = re.compile(
@@ -59,6 +60,20 @@ PREVIOUS_FOOTAGE_RE = re.compile(
 
 SENSATIONAL_RE = re.compile(
     r"\b(?:guaranteed 100x|100% guaranteed|you will definitely get rich|secret they don['’]t want you to know)\b",
+    re.IGNORECASE,
+)
+
+TRAILING_TRANSITION_PENALTY_RE = re.compile(
+    r"(?:^|[.!?]\s+)(?:(?:yeah|yes|right|okay|ok|so|well|interesting|totally|makes sense|good point)[,.!\s]+)*"
+    r"(?:let['’]?s\s+(?:move on|talk about|switch|jump to|wrap)|moving on|next question|on that note|"
+    r"interesting[,!.]?\s*$|makes sense[.!]?\s*$|good point[.!]?\s*$|totally[.!]?\s*$)",
+    re.IGNORECASE,
+)
+
+BOLD_CLAIM_RE = re.compile(
+    r"\b(?:bankrupt|recession|bail\s*(?:them\s*)?out|collapse|crash|ruined|tanked|fired|lied|scam|"
+    r"never|always|would\s+go|will\s+go|out of business|wiped out|hates?\s+(?:you|them)\s+forever|"
+    r"dictated|resentment|commitments|billion|million)\b",
     re.IGNORECASE,
 )
 
@@ -187,6 +202,11 @@ def _check_deterministic_penalties(
         reason = f"sensational claim ('{m_sens.group(0)}')" if m_sens else "misleading or sensational framing"
         penalties.append(PenaltyItem("misleading_or_sensational_framing", 8.0, reason))
 
+    m_trail = TRAILING_TRANSITION_PENALTY_RE.search(text[-120:] if len(text) > 120 else text)
+    if m_trail or flags.get("trailing_host_transition"):
+        reason = f"ends on trailing host transition/filler ('{m_trail.group(0).strip()}')" if m_trail else "trailing host transition"
+        penalties.append(PenaltyItem("trailing_host_transition", 6.0, reason))
+
     return penalties
 
 
@@ -206,8 +226,10 @@ def score_moment_editorial(
     text = (verbatim_transcript or "").strip()
     opening = (opening_sentence or text).strip()
 
-    has_numbers = bool(re.search(r"\$\d|\d+%|\b\d{2,}\b", text))
-    ends_cleanly = text.endswith((".", "?", "!", '"', "”"))
+    has_numbers = bool(re.search(r"\$\s?\d|\d+%|\b\d+(?:,\d{3})+\b|\b\d+(?:\.\d+)?\s*(?:billion|million|thousand)\b|\b\d{2,}\b", text, re.IGNORECASE))
+    has_named_entity = len(re.findall(r"(?<!^)\b[A-Z][a-zA-Z0-9&'.-]{2,}\b", text)) >= 1
+    has_bold_claim = bool(BOLD_CLAIM_RE.search(text))
+    ends_cleanly = text.endswith((".", "?", "!", '"', "”")) and not bool(TRAILING_TRANSITION_PENALTY_RE.search(text[-120:] if len(text) > 120 else text))
     starts_strong = bool(opening) and not WEAK_OPENING_RE.search(opening)
 
     breakdown: Dict[str, float] = {
@@ -220,7 +242,12 @@ def score_moment_editorial(
             ov.get("information_value", 8.5 if (has_numbers or "financial insights" in crit_lower or "business lessons" in crit_lower) else (standalone_score * 0.9))
         ),
         "originality": _clamp10(
-            ov.get("originality", 8.2 if ("surprising revelations" in crit_lower or "unusual experiences" in crit_lower or "strong opinions" in crit_lower) else (shareability_score * 0.88))
+            ov.get(
+                "originality",
+                8.2
+                if ("surprising revelations" in crit_lower or "unusual experiences" in crit_lower or "strong opinions" in crit_lower)
+                else min(10.0, shareability_score * 0.88 + (0.35 if (has_bold_claim and has_named_entity) else 0.0)),
+            )
         ),
         "storytelling": _clamp10(
             ov.get("storytelling", 8.3 if ("personal stories" in crit_lower or len(text.split()) >= 45) else (standalone_score * 0.88))

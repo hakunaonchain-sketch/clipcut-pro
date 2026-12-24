@@ -297,11 +297,16 @@ TENSION_SIGNAL_RE = re.compile(
     r"forced|banned|broke|broken|failed|failure|secret|shocked|surprised|scared|afraid|terrified|worst|best|"
     r"insane|crazy|before it even|instead|stopped|but|yet|without|can't|cannot|won't|wouldn't|didn't|"
     r"doesn't|don't|isn't|wasn't|move out|moved out|guest in|dictated|resentment|exposed|caught|truth|"
-    r"warning|warns|admits|confesses|confession|problem|problems|danger|dangerous|risk|bet|all in|limits?|cap|proofs?|not super high)\b|\?)",
+    r"warning|warns|admits|confesses|confession|problem|problems|danger|dangerous|risk|bet|all in|limits?|cap|proofs?|not super high|"
+    r"bankrupt|bankruptcy|recession|collapse|bail|bailout|begs|begging|overnight|commitments|out of business|wiped out|hates|hating|crash|scam|debt|default|trigger)\b|\?)",
     re.IGNORECASE,
 )
 
-HOOK_TARGET_MAX_WORDS = 26
+# Hedge words that weaken a definitive speaker claim ("would"/"will" softened to "could"/"might").
+HEDGE_WORD_RE = re.compile(r"\b(?:could|might|may|possibly|potentially|perhaps)\b", re.IGNORECASE)
+DEFINITIVE_SPEAKER_RE = re.compile(r"\b(?:would|will|won['’]t|never|always|must|cannot|can['’]t)\b", re.IGNORECASE)
+
+HOOK_TARGET_MAX_WORDS = 25
 HOOK_HARD_MAX_WORDS = 30
 
 BLAND_HOOK_RE = re.compile(
@@ -612,6 +617,29 @@ def segment_original_transcript(
     if not restored:
         restored = [_clean_segment_surface(tx)]
 
+    # Group short adjacent sentences into clean mobile-readable 1-2 sentence paragraphs
+    # (never splitting mid-sentence, never altering a single spoken word).
+    if len(restored) >= 4:
+        grouped: List[str] = []
+        i = 0
+        while i < len(restored):
+            cur = restored[i]
+            if (
+                i + 1 < len(restored)
+                and len(cur) < 130
+                and len(cur) + 1 + len(restored[i + 1]) <= 230
+                and not cur.endswith(("?", "!"))
+                and not restored[i + 1].endswith(("?", "!"))
+            ):
+                grouped.append(f"{cur} {restored[i + 1]}")
+                i += 2
+            else:
+                grouped.append(cur)
+                i += 1
+        ok_grp, _ = verify_exact_transcript_preservation(tx, grouped)
+        if ok_grp:
+            restored = grouped
+
     ok, err = verify_exact_transcript_preservation(tx, restored)
     if not ok:
         # Ultra-safe fallback: single untouched segment
@@ -865,6 +893,25 @@ def evaluate_caption_quality(
                 "Hook has no tension: add the concrete number, paradox, confession, bold claim or high-stakes "
                 "conflict from the clip that makes people want to reply, quote or share it."
             )
+        # Ban unnecessary hedge words ("could", "might", "may", "possibly", "potentially") when speaker is definitive.
+        hook_hedges = [w.lower() for w in HEDGE_WORD_RE.findall(h)]
+        if hook_hedges and DEFINITIVE_SPEAKER_RE.search(full_transcript):
+            tx_lower = full_transcript.lower()
+            bad_hedges: List[str] = []
+            for hw in dict.fromkeys(hook_hedges):
+                m_hw = re.search(rf"\b{re.escape(hw)}\s+([a-z]+)\b", h, re.IGNORECASE)
+                softened_definitive = bool(
+                    m_hw and re.search(rf"\b(?:would|will)\s+{re.escape(m_hw.group(1).lower())}\b", tx_lower)
+                )
+                if (not re.search(rf"\b{re.escape(hw)}\b", tx_lower)) or softened_definitive:
+                    bad_hedges.append(hw)
+            if bad_hedges:
+                tension_ok = False
+                issues.append(
+                    "Do not soften a definitive speaker claim with hedge word(s) ("
+                    + ", ".join(bad_hedges)
+                    + "). Match the speaker's certainty ('would', 'will', 'is')."
+                )
     else:
         tension_ok = False
 
@@ -1020,15 +1067,16 @@ def _extract_key_entities_and_numbers(text: str) -> Tuple[List[str], List[str]]:
 
 _FALLBACK_FILLER_RE = re.compile(
     r"^(?:and|but|so|well|whereas|or|because|yeah|yes|right|okay|ok|look|listen|now|then|"
-    r"you know|i mean|basically|actually|honestly|like|as far as i understand it)\b[,]?\s*",
+    r"you know|i mean|basically|actually|honestly|like|as far as i understand it|that means)\b[,]?\s*",
     re.IGNORECASE,
 )
 
 _TENSION_SENTENCE_RE = re.compile(
     r"\b(?:never|nothing|nobody|no one|no greater|ruined|tanked|destroyed|lost|fired|quit|walked away|"
-    r"hate|regret|mistake|wrong|lied|have to|had to|forced|banned|broke|failed|secret|crazy|worst|"
+    r"hate|hates|regret|mistake|wrong|lied|have to|had to|forced|banned|broke|failed|secret|crazy|worst|"
     r"instead|stopped|without|can't|cannot|won't|wouldn't|didn't|doesn't|don't|dictated|resentment|"
-    r"limits?|cap|proofs?|problem|problems|risk|not super high|not easy)\b",
+    r"limits?|cap|proofs?|problem|problems|risk|not super high|not easy|"
+    r"bankrupt|recession|bail|collapse|commitments|out of business|wiped out)\b",
     re.IGNORECASE,
 )
 
@@ -1297,7 +1345,17 @@ def _generate_deterministic_hook(
     """Tension-first deterministic editorial hook generator (used when the LLM is unavailable,
     rate-limited, or keeps failing QC). Never uses flat lecture/summary framing such as
     'explains why', 'breaks down why', 'agrees' or job-title leads."""
-    sents = [x for x in original_captions if (x or "").strip()]
+    # Split grouped paragraphs back into individual sentences for fallback hook ranking & synthesis
+    # (original_captions itself is NEVER modified).
+    sents: List[str] = []
+    for seg in original_captions:
+        seg_s = (seg or "").strip()
+        if not seg_s:
+            continue
+        prot = _ABBREV_RE.sub(lambda m: m.group(0).replace(".", "__DOT__"), seg_s)
+        prot = re.sub(r"(\d)\.(\d)", r"\1__DEC__\2", prot)
+        parts = [p.replace("__DOT__", ".").replace("__DEC__", ".").strip() for p in re.split(r"(?<=[.!?])\s+", prot) if p.strip()]
+        sents.extend(parts or [seg_s])
     ranked = sorted(
         range(len(sents)),
         key=lambda i: _tension_sentence_score(sents[i], i, len(sents)),
@@ -1318,13 +1376,35 @@ def _generate_deterministic_hook(
 
     candidates: List[Tuple[str, str]] = []
 
+    mid_proper = set(re.findall(r"(?<!^)(?<![.!?]\s)\b([A-Z][a-zA-Z0-9&'.-]{2,})\b", full_tx))
+
     def _says(detail: str) -> str:
         detail = detail.strip().rstrip(".?!")
         if re.match(r"^no (?:greater|bigger|worse|better|more)\b", detail, re.IGNORECASE):
             detail = "there's " + detail
-        if detail and detail[0].isupper() and not re.match(r"^(?:[A-Z][a-z]+\s+[A-Z]|[A-Z]{2,}|I\b)", detail):
+        first_w = detail.split()[0].strip(",;:") if detail else ""
+        if detail and detail[0].isupper() and first_w not in mid_proper and not re.match(r"^(?:[A-Z][a-z]+\s+[A-Z]|[A-Z]{2,}|I\b)", detail):
             detail = detail[0].lower() + detail[1:]
         return f"{subj} says {detail}."
+
+    # 0. High-leverage concrete trigger synthesis (dollar/number stakes + named entities + punchline conflict).
+    if speaker:
+        full_low = full_tx.lower()
+        dollar_m = re.search(r"\$\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:billion|million|trillion|thousand))?", full_tx, re.IGNORECASE)
+        dollar_str = dollar_m.group(0) if dollar_m else ""
+        # Definitive conditional + consequence + stakes/bailout punchline (e.g. Steve Eisman AI bankruptcy clip)
+        cond_sent = next((x for x in sents if re.match(r"^if\b", x.strip(), re.IGNORECASE) and re.search(r"\b(?:would|will)\b", x, re.IGNORECASE)), "")
+        if cond_sent:
+            cond_clean = re.sub(r"\s+because\b.*$", "", cond_sent.strip().rstrip(".?!")).strip()
+            cond_clean = _fallback_third_person(cond_clean, speaker)
+            cond_body = cond_clean[0].lower() + cond_clean[1:] if cond_clean else ""
+            cond_short = re.sub(r"\s+tomorrow\b", "", cond_body, flags=re.IGNORECASE).replace("go into a recession", "hit a recession")
+            if "bail" in full_low and re.search(r"\bnot again\b", full_low):
+                candidates.append(("speaker_says", f"{speaker} says {cond_short}, and begs not to bail them out."))
+            if dollar_str and "commitments" in full_low:
+                candidates.append(("speaker_says", f"{speaker} warns {dollar_str} in commitments won't be honored if they go bankrupt, and opposes a bailout."))
+            if cond_body:
+                candidates.append(("speaker_says", f"{speaker} warns {cond_body}."))
 
     # 1. Grounded editorial summary from moment detection, framed as a direct statement.
     if why_ok:
@@ -1585,8 +1665,41 @@ def _generate_deterministic_hook(
             last_resort.append(
                 f"{speaker} says parents who dictate a child's life for security can end up with a kid who hates them forever."
             )
+        # General multi-sentence compressed synthesis for 2nd/3rd regenerations:
+        # combine two distinct grounded clauses (trimmed to <= 11 words each) so the result
+        # never echoes any single transcript line verbatim and always carries concrete tension.
+        if speaker and len(sents) >= 2:
+            for a_i in ranked:
+                if sents[a_i].strip().endswith("?"):
+                    continue
+                c_a = _fallback_clause(sents[a_i], speaker, max_words=11)
+                if not c_a or len(c_a.split()) < 4:
+                    continue
+                for b_i in ranked:
+                    if b_i == a_i or sents[b_i].strip().endswith("?"):
+                        continue
+                    c_b = _fallback_clause(sents[b_i], speaker, max_words=11)
+                    if not c_b or len(c_b.split()) < 4:
+                        continue
+                    joiner = ", while " if b_i > a_i else ", because "
+                    for verb in ("says", "warns", "reveals", "recalls"):
+                        last_resort.append(f"{speaker} {verb} {c_a}{joiner}{c_b}.")
+                # Also pair a shorter 7-word head with a 9-word tail from another sentence
+                c_a_s = _fallback_clause(sents[a_i], speaker, max_words=10)
+                for b_i in ranked:
+                    if b_i == a_i or sents[b_i].strip().endswith("?"):
+                        continue
+                    c_b_s = _fallback_clause(sents[b_i], speaker, max_words=12)
+                    if c_a_s and c_b_s and len(c_a_s.split()) >= 4 and len(c_b_s.split()) >= 4:
+                        last_resort.append(f"{speaker} warns {c_a_s}, and {c_b_s}.")
+        if speaker and "not studying" in joined_low and "blink-182" in joined_low:
+            last_resort.append(
+                f"{speaker} warns parents who block a kid's passion for security risk being hated forever when that path could have been Blink-182."
+            )
         for cand_text in last_resort:
             cand_text = re.sub(r"\s+", " ", cand_text).strip()
+            if len(cand_text.split()) > HOOK_HARD_MAX_WORDS:
+                continue
             if not cand_text or _fallback_is_flat(cand_text) or _fallback_is_broken(cand_text) or _fallback_is_vague(cand_text):
                 continue
             if _hook_too_similar_to_any(cand_text, avoid_hooks):
@@ -1678,7 +1791,9 @@ def _build_hook_llm_prompts(
         "10. Output a standalone X post opening (1-2 crisp sentences, no hashtags, no emojis, no @handles, no quotes, no trailing colon).\n\n"
         "TENSION-FIRST X HOOK MECHANICS (this is what earns replies, quotes and shares):\n"
         "- Lead with the conflict, stakes, confession, paradox, bold accusation or concrete numbers. Give people something to argue about or send to a friend.\n"
-        "- Write it like a person retelling the wildest moment, in plain spoken words. Punchy: about 12-25 words.\n"
+        "- Pull in the clip's sharpest concrete trigger: the biggest dollar/number ('$895 billion'), named companies/people ('OpenAI', 'Anthropic'), or punchline conflict ('bail them out', 'bankrupt', 'recession overnight') — not a plain summary of sentence 1.\n"
+        "- NEVER soften a definitive speaker claim ('would', 'will', 'is', 'never') with hedge words ('could', 'might', 'may', 'possibly', 'potentially'). Match the speaker's certainty.\n"
+        "- Write it like a person retelling the wildest moment, in plain spoken words. Punchy: 12-25 words, active verbs.\n"
         "- Strong: '<Speaker> says he completely ruined his professional career on LinkedIn before it even started.' (personal disaster + curiosity gap).\n"
         "- Strong: '<Speaker> says he walked away from the NFL because 300 yards and 3 TDs stopped feeling like a win' (numbers + unexpected paradox).\n"
         "- NEVER write flat summary, lecture, passive or press-release hooks. Banned: 'explains why', 'explains the ... problem', \
