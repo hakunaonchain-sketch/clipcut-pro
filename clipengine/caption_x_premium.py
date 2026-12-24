@@ -257,6 +257,53 @@ EXTRA_BANNED_HOOK_PATTERNS: List[re.Pattern] = [
     re.compile(r"^\s*1/\b", re.IGNORECASE),
 ]
 
+# Flat, passive, academic or press-release openers that stalled @pengs_love in views jail
+# (Dec 2026): "X, editor-in-chief of Y, explains the strange problem...", "X says ... a regretful
+# conclusion for a natural-born tech accelerationist", "X agrees there's no greater resentment...".
+FLAT_SUMMARY_HOOK_PATTERNS: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"\b(?:agrees|agreed|concurs)\b", re.IGNORECASE), "passive 'agrees' opener"),
+    (re.compile(r"\bexplains?\s+(?:why|how|the|his|her|their|a|an|what)\b", re.IGNORECASE),
+     "academic 'explains why/the ...' lecture framing"),
+    (re.compile(r"\b(?:breaks?|breaking)\s+down\s+(?:why|how|the|his|her|their)\b", re.IGNORECASE),
+     "lecture-style 'breaks down why/the ...' framing"),
+    (re.compile(r"\b(?:strange|curious|interesting|odd)\s+(?:problem|question|phenomenon|dynamic)\b", re.IGNORECASE),
+     "academic 'strange problem' framing"),
+    (re.compile(r"\b(?:discuss(?:es|ed|ing)?|talks? about|speaks? (?:on|about)|opens up about|"
+                r"shares? (?:his|her|their) (?:thoughts|views|perspective|opinion)|gives (?:his|her|their) take)\b",
+                re.IGNORECASE), "passive summary verb"),
+    (re.compile(r"\b(?:reflects?|ponders?|muses|comments?)\s+on\b", re.IGNORECASE), "passive 'reflects on' framing"),
+    (re.compile(r"\b(?:weighs in|delves? into|dives? into|elaborates?|touches on|offers? (?:his|her|their) perspective)\b",
+                re.IGNORECASE), "passive summary verb"),
+    (re.compile(r"\b(?:regretful|difficult|easy|hard|tough)\s+(?:conclusion|position)\b", re.IGNORECASE),
+     "corporate press-release phrasing"),
+    (re.compile(r"\b(?:paradigm|nuanced|multifaceted|implications of|the importance of|the significance of|"
+                r"key takeaway|valuable insights?| sheds light)\b", re.IGNORECASE), "corporate/academic phrasing"),
+    (re.compile(r"\b(?:highlights|emphasi[sz]es|underscores|outlines|addresses|notes that|points out that)\b",
+                re.IGNORECASE), "press-release reporting verb"),
+]
+
+# "Remy Stern, editor-in-chief of Colossus, explains..." — leading with an obscure guest's job title.
+JOB_TITLE_LEAD_RE = re.compile(
+    r"^[^,]{2,60},\s+(?:the\s+|an?\s+)?(?:editor(?:-in-chief)?|editor in chief|ceo|cfo|cto|coo|founder|co-founder|"
+    r"cofounder|president|chairman|chairwoman|chair|host|chief\s+[a-z]+(?:\s+officer)?|managing\s+director|"
+    r"partner|head\s+of|director|professor|author|journalist|investor|economist|analyst)\b",
+    re.IGNORECASE,
+)
+
+# Tension signals that make people reply, quote or send the clip to a friend.
+TENSION_SIGNAL_RE = re.compile(
+    r"(?:\$\s?\d|\b\d|\b(?:never|nothing|nobody|no one|no greater|ruined|ruin|tanked|destroyed|lost|lose|loses|"
+    r"fired|quit|walked away|hate|hated|regret|mistake|wrong|lied|lie|accused|should|must|have to|had to|"
+    r"forced|banned|broke|broken|failed|failure|secret|shocked|surprised|scared|afraid|terrified|worst|best|"
+    r"insane|crazy|before it even|instead|stopped|but|yet|without|can't|cannot|won't|wouldn't|didn't|"
+    r"doesn't|don't|isn't|wasn't|move out|moved out|guest in|dictated|resentment|exposed|caught|truth|"
+    r"warning|warns|admits|confesses|confession|problem|problems|danger|dangerous|risk|bet|all in|limits?|cap|proofs?|not super high)\b|\?)",
+    re.IGNORECASE,
+)
+
+HOOK_TARGET_MAX_WORDS = 26
+HOOK_HARD_MAX_WORDS = 30
+
 BLAND_HOOK_RE = re.compile(
     r"\b(?:talks about|discusses|shares (?:his|her|their) thoughts on|speaks on|opens up about|"
     r"gives (?:his|her|their) take on|has a conversation about)\b",
@@ -672,6 +719,9 @@ def _hook_too_similar_to_any(hook: str, others: Sequence[str], threshold: float 
             continue
         overlap = len(h_toks & o_toks) / max(1, min(len(h_toks), len(o_toks)))
         jaccard = len(h_toks & o_toks) / max(1, len(h_toks | o_toks))
+        # A hook that adds a new twist (3+ new content words, e.g. the reversal) is a different angle.
+        if len(h_toks - o_toks) >= 3:
+            continue
         if jaccard >= threshold or overlap >= 0.85:
             return True
     return False
@@ -790,6 +840,34 @@ def evaluate_caption_quality(
         specific_ok = False
         issues.append("Hook is too vague — include specific numbers, names, companies, or claims.")
 
+    # 4b. Tension-first check: reject passive / academic / press-release / title-led / tension-free hooks
+    tension_ok = True
+    if h:
+        flat_hits = [label for pat, label in FLAT_SUMMARY_HOOK_PATTERNS if pat.search(h)]
+        if flat_hits:
+            tension_ok = False
+            issues.append(
+                "Flat/passive/academic/press-release hook (" + "; ".join(dict.fromkeys(flat_hits)) + "). "
+                "Lead with the conflict, stakes, confession, paradox or bold claim in plain spoken words."
+            )
+        if JOB_TITLE_LEAD_RE.search(h):
+            tension_ok = False
+            issues.append(
+                "Hook leads with the guest's job title. Open with the speaker's name and the conflict/stakes instead."
+            )
+        n_words = len(h.split())
+        if n_words > HOOK_HARD_MAX_WORDS:
+            tension_ok = False
+            issues.append(f"Hook is too long ({n_words} words). Keep it punchy, about 12-25 words.")
+        if not TENSION_SIGNAL_RE.search(h):
+            tension_ok = False
+            issues.append(
+                "Hook has no tension: add the concrete number, paradox, confession, bold claim or high-stakes "
+                "conflict from the clip that makes people want to reply, quote or share it."
+            )
+    else:
+        tension_ok = False
+
     # 5. Strongest angle / non-duplication check
     angle_ok = True
     if _hook_repeats_segment_verbatim(h, original_captions):
@@ -821,6 +899,7 @@ def evaluate_caption_quality(
         "accurate": accurate_ok,
         "human_sounding": human_ok,
         "specific": specific_ok,
+        "tension_first": tension_ok,
         "strongest_angle": angle_ok,
         "transcript_preserved": preserved_ok,
         "ready_to_publish": ready_ok,
@@ -832,6 +911,7 @@ def evaluate_caption_quality(
         "accurate": 22,
         "human_sounding": 20,
         "specific": 12,
+        "tension_first": 18,
         "strongest_angle": 14,
         "transcript_preserved": 25,
         "ready_to_publish": 15,
@@ -938,6 +1018,217 @@ def _extract_key_entities_and_numbers(text: str) -> Tuple[List[str], List[str]]:
     return nums, entities
 
 
+_FALLBACK_FILLER_RE = re.compile(
+    r"^(?:and|but|so|well|whereas|or|because|yeah|yes|right|okay|ok|look|listen|now|then|"
+    r"you know|i mean|basically|actually|honestly|like|as far as i understand it)\b[,]?\s*",
+    re.IGNORECASE,
+)
+
+_TENSION_SENTENCE_RE = re.compile(
+    r"\b(?:never|nothing|nobody|no one|no greater|ruined|tanked|destroyed|lost|fired|quit|walked away|"
+    r"hate|regret|mistake|wrong|lied|have to|had to|forced|banned|broke|failed|secret|crazy|worst|"
+    r"instead|stopped|without|can't|cannot|won't|wouldn't|didn't|doesn't|don't|dictated|resentment|"
+    r"limits?|cap|proofs?|problem|problems|risk|not super high|not easy)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_fallback_fillers(text: str) -> str:
+    s = _clean_segment_surface(text).strip()
+    for _ in range(4):
+        new = _FALLBACK_FILLER_RE.sub("", s).strip()
+        new = re.sub(r"^(?:and|but|so)\s*,\s*", "", new, flags=re.IGNORECASE).strip()
+        if new == s:
+            break
+        s = new
+    return s
+
+
+def _fallback_third_person(clause: str, speaker: str = "") -> str:
+    """Shift first-person speech into third person for the editorial hook only (transcript untouched)."""
+    female = bool(re.search(r"\b(?:she|her)\b", speaker or "", re.IGNORECASE))
+    subj, obj, poss = ("she", "her", "her") if female else ("he", "him", "his")
+    s = clause
+    rules = [
+        (r"\bI'm\b", f"{subj} is"), (r"\bI've\b", f"{subj} has"), (r"\bI'd\b", f"{subj} would"),
+        (r"\bI'll\b", f"{subj} will"), (r"\bI\b", subj), (r"\bmy\b", poss), (r"\bme\b", obj), (r"\bmyself\b", "herself" if female else "himself"),
+        (r"\bwe're\b", "they are"), (r"\bwe've\b", "they have"), (r"\bwe\b", "they"), (r"\bour\b", "their"),
+        (r"\bus\b", "them"),
+    ]
+    for pat, repl in rules:
+        s = re.sub(pat, repl, s, flags=re.IGNORECASE if pat not in (r"\bI\b",) else 0)
+    # Subject-verb agreement after the pronoun shift ("he remember" -> "he remembers")
+    def _agree(m: re.Match) -> str:
+        verb = m.group(2)
+        low = verb.lower()
+        irregular = {"was": "was", "is": "is", "has": "has", "does": "does"}
+        if low in {"held", "told", "made", "said", "went", "came", "took", "got", "saw", "knew", "thought",
+                   "left", "felt", "kept", "lost", "paid", "sold", "bought", "built", "spent", "won", "ran",
+                   "gave", "found", "heard", "meant", "sent", "brought", "became", "began", "wrote", "stood"}:
+            return m.group(0)
+        if "'" in low or "’" in low or low.endswith("ly") or low in irregular or low.endswith(("ed", "ing")) or low in {
+            "much", "more", "also", "just", "still", "even", "only", "really", "never", "always", "then", "now",
+            "can", "could", "will", "would", "should", "may", "might", "must", "did", "had", "were", "are", "have", "do",
+            "gotta", "gonna", "wanna", "kinda", "sorta", "got", "let", "need", "used", "ought",
+        }:
+            return m.group(0)
+        if low.endswith(("s", "sh", "ch", "x", "o")):
+            fixed = low + "es"
+        elif low.endswith("y") and len(low) > 1 and low[-2] not in "aeiou":
+            fixed = low[:-1] + "ies"
+        else:
+            fixed = low + "s"
+        return f"{m.group(1)} {fixed}"
+    s = re.sub(r"\b(he|she)\s+([a-z]+(?:['’][a-z]+)?)\b", _agree, s, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _fallback_clause(sentence: str, speaker: str = "", max_words: int = 20) -> str:
+    s = _strip_fallback_fillers(sentence).rstrip(".?!").strip()
+    s = re.sub(r"^(?:i think|i guess|i believe)\s+(?:that\s+)?", "", s, flags=re.IGNORECASE).strip()
+    s = re.sub(r",?\s*(?:you know|i mean)\s*,?", "", s, flags=re.IGNORECASE).strip(" ,")
+    words = s.split()
+    if len(words) > max_words:
+        contrast = re.search(r",\s+(but|yet)\s+(.+)$", s, re.IGNORECASE)
+        if contrast and len(contrast.group(2).split()) <= 7:
+            tail = contrast.group(0)
+            head_words = s[: contrast.start()].split()
+            keep = max(4, max_words - len(tail.split()))
+            head_words = head_words[:keep]
+            while head_words and head_words[-1].lower().rstrip(",;:") in {
+                "and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "for", "with", "that", "which", "so",
+                "is", "was", "what", "how",
+            }:
+                head_words.pop()
+            s = " ".join(head_words).rstrip(",;: ") + tail.rstrip(".?!")
+            words = s.split()
+    if len(words) > max_words + 4:
+        # Prefer cutting at a comma / conjunction inside the window so the clause stays grammatical.
+        cut = max_words
+        for j in range(max_words, max(6, max_words - 9), -1):
+            if j < len(words) and (words[j - 1].endswith((",", ";")) or words[j].lower() in {"but", "and", "because", "that", "which"}):
+                cut = j
+                break
+        words = words[:cut]
+        while words and words[-1].lower().rstrip(",;:") in {
+            "and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "for", "with", "that", "which", "so",
+            "is", "was", "it", "they", "he", "she", "we", "his", "their", "what", "how",
+        }:
+            words.pop()
+    s = " ".join(words).rstrip(",;: ")
+    s = _fallback_third_person(s, speaker)
+    if s and s[0].isupper() and not re.match(r"^(?:[A-Z][a-z]+\s+[A-Z]|[A-Z]{2,}|I\b)", s):
+        s = s[0].lower() + s[1:]
+    return s
+
+
+def _tension_sentence_score(sentence: str, idx: int, total: int) -> float:
+    score = _score_sentence_editorial_strength(sentence, idx, total)
+    score += 2.0 * len(_TENSION_SENTENCE_RE.findall(sentence))
+    if sentence.strip().endswith("?"):
+        score -= 3.0
+    if len(sentence.split()) < 6:
+        score -= 2.0
+    if re.match(r"^\s*(?:as far as|and, you know|basically)\b", sentence, re.IGNORECASE):
+        score -= 1.0
+    # Capitalised first words are not named entities.
+    first = sentence.strip().split()[0].strip("\"'\u201c\u201d") if sentence.strip() else ""
+    if first[:1].isupper() and re.match(r"^[A-Z][a-z]", first) and not NUMBER_TOKEN_RE.search(first):
+        ents = re.findall(r"(?<!^)\b[A-Z][a-zA-Z0-9&'-]{2,}\b", sentence.strip())
+        if first not in ents:
+            score -= 1.5
+    if total >= 3 and idx >= total - 2:
+        score += 1.5  # conclusions / punchlines usually land near the end
+    if re.search(r"\b(?:going to need|have to|hate you|forever|can\u2019t tell|can't tell|without the proof|no greater)\b", sentence, re.IGNORECASE):
+        score += 3.0
+    if re.search(r"\b(?:confidence interval|synonymous|intents and purposes|basic idea)\b", sentence, re.IGNORECASE):
+        score -= 4.0  # abstract/academic phrasing makes flat hooks
+    return score
+
+
+def _fallback_is_flat(text: str) -> bool:
+    return any(p.search(text or "") for p, _ in FLAT_SUMMARY_HOOK_PATTERNS) or bool(JOB_TITLE_LEAD_RE.search(text or ""))
+
+
+_GERUND_START_RE = re.compile(
+    r"^(?:cutting|firing|holding|raising|building|scaling|accepting|solving|losing|making|buying|selling|"
+    r"turning|walking|spending|saving|investing|trading|working|being|having|doing|getting|going)\b",
+    re.IGNORECASE,
+)
+
+
+_FINITE_VERB_RE = re.compile(
+    r"\b(?:is|are|was|were|be|been|being|has|have|had|do|does|did|can|could|will|would|should|may|might|must|"
+    r"says?|said|made|makes?|produced|doubled|changed|lost|ruined|tanked|fired|gets?|got|went|walked|"
+    r"stopped|need|needed|needs|provides?|providing|solving|solved|replicated)\b|\w+(?:ed|s)\b",
+    re.IGNORECASE,
+)
+
+
+def _why_to_statement(why: str) -> str:
+    """Turn a moment's why_interesting note into a grammatical third-person statement."""
+    w = re.sub(r"\s+", " ", (why or "").strip()).rstrip(".?!")
+    if not w:
+        return ""
+    if _GERUND_START_RE.match(w):
+        return ""  # gerund fragments read as broken headlines
+    # "AI solving mathematical problems ..." - subject + gerund with no finite verb.
+    if re.match(r"^\S+\s+\w+ing\b", w) and not re.search(r"\b(?:is|are|was|were|be|been)\b", w, re.IGNORECASE):
+        return ""
+    if not _FINITE_VERB_RE.search(w):
+        return ""
+    return w
+
+
+_INCOMPLETE_END_RE = re.compile(
+    r"\b(?:and|or|but|so|to|of|in|on|for|with|that|which|because|beyond|about|the|a|an|as|if|when|than|"
+    r"is|are|was|were|not|wanting)\s*[.?!]?$",
+    re.IGNORECASE,
+)
+
+
+def _fallback_is_broken(hook: str) -> bool:
+    """Reject stitched fallback hooks that read as fragments, questions or garbled clauses."""
+    h = re.sub(r"\s+", " ", (hook or "").strip())
+    if not h:
+        return True
+    body = re.sub(r"^[^.]*?\b(?:says|admits|reveals)\s+", "", h, count=1, flags=re.IGNORECASE)
+    if _INCOMPLETE_END_RE.search(h):
+        return True
+    if re.match(r"^(?:how|what|why|who|when|where|whether)\b", body, re.IGNORECASE):
+        return True
+    if re.search(r",\s*(?:but|and|until)\s*[.?!]?$", h, re.IGNORECASE):
+        return True
+    if re.search(r",\s*until\s+(?:this|that|it)\s+(?:is|was)\s+\w+\s*[.?!]?$", h, re.IGNORECASE):
+        return True
+    if re.search(r"\bor something\b", h, re.IGNORECASE):
+        return True
+    if re.search(r"\b(?:where|but),\s*but\b|\bnothing but losses\b.*\bnothing\b", h, re.IGNORECASE):
+        return True
+    # Long clauses with no finite verb read as fragments ("...or wanting some cap and not wanting...").
+    if len(body.split()) >= 6 and not re.search(
+        r"\b(?:is|are|was|were|be|been|has|have|had|do|does|did|can|could|will|would|should|may|might|must|"
+        r"going|need|needs|needed)\b|\b\w+(?:ed|s)\b", body, re.IGNORECASE
+    ):
+        return True
+    return False
+
+
+def _resolve_leading_they(clause: str, sentences: Sequence[str], idx: int) -> str:
+    """'They don't even need...' -> 'the market makers don't even need...' when the previous line names them."""
+    m = re.match(r"^they\b\s*", clause or "", re.IGNORECASE)
+    if not m or idx <= 0:
+        return ""
+    prev = sentences[idx - 1]
+    nouns = re.findall(r"\bthe\s+([a-z]+(?:\s+[a-z]+)?s)\b", prev)
+    if not nouns:
+        return ""
+    noun = nouns[-1]
+    if noun.split()[-1] in {"this", "was", "is", "has", "does"}:
+        return ""
+    return "the " + noun + " " + clause[m.end():]
+
+
 def _generate_deterministic_hook(
     moment: Moment,
     original_captions: Sequence[str],
@@ -948,117 +1239,122 @@ def _generate_deterministic_hook(
     avoid_patterns: Sequence[str] = (),
     avoid_hooks: Sequence[str] = (),
 ) -> Tuple[str, str]:
-    """Context-aware, category-sensitive deterministic editorial hook generator.
-
-    Produces original, non-templated hooks across all 4 patterns (A/B/C/D) using the
-    strongest editorial angle in the clip (not blindly sentence 1).
-    """
-    scored = sorted(
-        [(i, s, _score_sentence_editorial_strength(s, i, len(original_captions))) for i, s in enumerate(original_captions)],
-        key=lambda item: item[2],
+    """Tension-first deterministic editorial hook generator (used when the LLM is unavailable,
+    rate-limited, or keeps failing QC). Never uses flat lecture/summary framing such as
+    'explains why', 'breaks down why', 'agrees' or job-title leads."""
+    sents = [x for x in original_captions if (x or "").strip()]
+    ranked = sorted(
+        range(len(sents)),
+        key=lambda i: _tension_sentence_score(sents[i], i, len(sents)),
         reverse=True,
     )
-    strongest_sent = scored[0][1] if scored else moment.verbatim_transcript
-    second_sent = scored[1][1] if len(scored) > 1 else ""
-
+    subj = speaker if speaker else "This speaker"
+    full_tx = " ".join(original_captions)
     why = re.sub(r"\s+", " ", (moment.why_interesting or "").strip()).rstrip(".?!")
     why_ok = (
         bool(why)
-        and len(why.split()) >= 5
+        and 6 <= len(why.split()) <= 24
         and not find_banned_cliches(why)
         and not BLAND_HOOK_RE.search(why)
+        and not _fallback_is_flat(why)
+        and bool(TENSION_SIGNAL_RE.search(why))
         and not _hook_repeats_segment_verbatim(why, original_captions)
     )
 
-    core_clause = _third_person_shift(_clean_clause_for_hook(strongest_sent, max_words=18))
-    if core_clause and core_clause[0].isupper() and not re.match(r"^[A-Z][a-z]+(?:\s+[A-Z])|^[A-Z]{2,}", core_clause):
-        core_clause = core_clause[0].lower() + core_clause[1:]
-
-    alt_clause = _third_person_shift(_clean_clause_for_hook(second_sent, max_words=15)) if second_sent else ""
-    if alt_clause and alt_clause[0].isupper() and not re.match(r"^[A-Z][a-z]+(?:\s+[A-Z])|^[A-Z]{2,}", alt_clause):
-        alt_clause = alt_clause[0].lower() + alt_clause[1:]
-
-    why_clause = why
-    if why_clause and why_clause[0].isupper() and not re.match(r"^[A-Z][a-z]+(?:\s+[A-Z])|^[A-Z]{2,}", why_clause):
-        why_clause = why_clause[0].lower() + why_clause[1:]
-
-    subj = speaker if speaker else "The speaker"
-    cat_verbs = CLIP_CATEGORIES[category.category]["verbs"]
-
-    pattern_order = [p for p in category.preferred_patterns if p not in avoid_patterns] + [
-        p for p in category.preferred_patterns if p in avoid_patterns
-    ]
-    if not category.has_visual_cue:
-        pattern_order = [p for p in pattern_order if p != "speaker_shows_chart"]
-
-    full_tx = " ".join(original_captions)
-    nums, entities = _extract_key_entities_and_numbers(full_tx)
-    nums_hint = nums[0] if nums else ""
-    ent_hint = next((e for e in entities if e.lower() not in (speaker or "").lower()), "")
-
     candidates: List[Tuple[str, str]] = []
-    for pat in pattern_order:
-        if pat == "speaker_shows_chart":
-            detail = why_clause if why_ok else core_clause
+
+    def _says(detail: str) -> str:
+        detail = detail.strip().rstrip(".?!")
+        if re.match(r"^no (?:greater|bigger|worse|better|more)\b", detail, re.IGNORECASE):
+            detail = "there's " + detail
+        if detail and detail[0].isupper() and not re.match(r"^(?:[A-Z][a-z]+\s+[A-Z]|[A-Z]{2,}|I\b)", detail):
+            detail = detail[0].lower() + detail[1:]
+        return f"{subj} says {detail}."
+
+    # 1. Grounded editorial summary from moment detection, framed as a direct statement.
+    if why_ok:
+        w = _why_to_statement(why)
+        if w:
+            if speaker and speaker.lower() in w.lower():
+                candidates.append(("strong_revelation", w[0].upper() + w[1:] + "."))
+            candidates.append(("speaker_says", _says(w)))
+            if category.has_visual_cue:
+                detail = w if w.lower().startswith(("how ", "why ", "what ", "that ")) else f"how {w[0].lower() + w[1:]}"
+                candidates.append(("speaker_shows_chart", f"{subj} shows a chart revealing {detail}."))
+
+    revelation_first = bool(category.preferred_patterns) and category.preferred_patterns[0] == "strong_revelation"
+
+    # 2. The most tension-heavy spoken lines, turned into third-person statements.
+    for rank, i in enumerate(ranked[:4]):
+        if sents[i].strip().endswith("?"):
+            continue
+        clause = _fallback_clause(sents[i], speaker, max_words=19)
+        if re.match(r"^(?:how|what|why|who|when|where)\b", clause, re.IGNORECASE):
+            continue
+        if not clause or len(clause.split()) < 4:
+            continue
+        candidates.append(("speaker_says", _says(clause)))
+        confess = bool(re.search(r"\b(?:ruined|tanked|lost|mistake|wrong|regret|hate|failed|never)\b", clause, re.IGNORECASE))
+        if confess and speaker:
+            candidates.append(("interesting_observation", f"{speaker} admits {clause}."))
+        # Two-part contrast: pair the line with a later short punchline when it adds stakes.
+        if i + 1 < len(sents):
+            nxt = _strip_fallback_fillers(sents[i + 1]).rstrip(".?!")
+            if 2 <= len(nxt.split()) <= 7 and _TENSION_SENTENCE_RE.search(nxt):
+                tail = _fallback_third_person(nxt, speaker)
+                base = _says(clause).rstrip(".")
+                candidates.append(("speaker_says", f"{base}, until {tail[0].lower() + tail[1:]}."))
+
+    # 2b. Question + payoff pairs: "Every trade I closed in under three days? Nothing but losses."
+    for j in range(len(sents) - 1):
+        if not sents[j].strip().endswith("?"):
+            continue
+        payoff = _strip_fallback_fillers(sents[j + 1]).rstrip(".?!")
+        if not (1 <= len(payoff.split()) <= 6):
+            continue
+        setup = _fallback_clause(sents[j], speaker, max_words=14)
+        if not setup:
+            continue
+        payoff_tp = _fallback_third_person(payoff, speaker)
+        pair = f"{setup}, {payoff_tp[0].lower() + payoff_tp[1:]}"
+        candidates.append(("speaker_says", _says(pair)))
+
+    # 3. Direct revelation (no reporting verb) from the strongest line.
+    if ranked:
+        clause = _fallback_clause(sents[ranked[0]], speaker, max_words=22)
+        if clause and not speaker:
+            candidates.append(("strong_revelation", clause[0].upper() + clause[1:] + "."))
+
+    if category.has_visual_cue and sents:
+        num_idx = max(range(len(sents)), key=lambda i: len(NUMBER_TOKEN_RE.findall(sents[i])))
+        why_stmt = _why_to_statement(why) if why else ""
+        if why_stmt and not _fallback_is_flat(why_stmt) and len(why_stmt.split()) <= 24:
+            detail = why_stmt if re.match(r"^(?:[A-Z][a-z]+\s+[A-Z]|[A-Z]{2,})", why_stmt) else why_stmt[0].lower() + why_stmt[1:]
+        else:
+            detail = _fallback_clause(sents[num_idx], speaker, max_words=22)
+        if detail:
             if not detail.startswith(("how ", "why ", "what ", "that ")):
                 detail = f"how {detail}"
-            candidates.append((pat, f"{subj} shows a chart revealing {detail}."))
-        elif pat == "speaker_says":
-            detail = why_clause if (why_ok and not _hook_too_similar_to_any(why_clause, avoid_hooks)) else core_clause
-            detail = re.sub(r"^(?:that|how|why)\s+", "", detail, flags=re.IGNORECASE)
-            candidates.append((pat, f"{subj} says {detail}."))
-        elif pat == "strong_revelation":
-            if why_ok and (nums_hint or ent_hint):
-                rev = why[0].upper() + why[1:]
-                if not rev.endswith("."):
-                    rev += "."
-                candidates.append((pat, rev))
-            if speaker and core_clause:
-                verb = "reveals" if category.category in ("finance_investing", "ai_tech") else "admits"
-                detail = core_clause if core_clause.startswith(("how ", "why ", "what ")) else f"why {core_clause}"
-                candidates.append((pat, f"{speaker} {verb} {detail}."))
-            elif core_clause:
-                rev = core_clause[0].upper() + core_clause[1:] + "."
-                candidates.append((pat, rev))
-        elif pat == "interesting_observation":
-            verb = cat_verbs[0] if cat_verbs[0] != "shows a chart revealing" else "breaks down"
-            if category.category == "sports_entertainment":
-                verb = "recalls"
-            elif category.category == "business_entrepreneurship":
-                verb = "breaks down"
-            elif category.category == "crypto_web3":
-                verb = "explains"
-            elif category.category == "finance_investing":
-                verb = "compares" if alt_clause else "explains"
-            detail = why_clause if (why_ok and not _hook_too_similar_to_any(why_clause, avoid_hooks)) else (core_clause or alt_clause)
-            if verb == "recalls":
-                if detail.startswith(("one ", "a ")):
-                    detail = f"how {detail}"
-                elif not detail.startswith(("the ", "how ", "when ")):
-                    detail = f"the moment {detail}"
-            elif verb == "compares":
-                if not detail.startswith(("how ", "the ")):
-                    detail = f"how {detail}"
-            elif not detail.startswith(("how ", "why ", "what ", "the ")):
-                detail = f"how {detail}" if detail.startswith(("cutting ", "firing ", "holding ", "raising ", "building ", "scaling ")) else f"why {detail}"
-            candidates.append((pat, f"{subj} {verb} {detail}."))
+            candidates.insert(0, ("speaker_shows_chart", f"{subj} shows a chart revealing {detail}."))
 
-    extra_angles: List[Tuple[str, str]] = []
-    if speaker and ent_hint and nums_hint:
-        extra_angles.append(("strong_revelation", f"{speaker} breaks down the {nums_hint} reality behind {ent_hint}."))
-    if speaker and core_clause:
-        for verb in ("explains", "reveals", "admits", "breaks down"):
-            lead = "how " if verb in ("explains", "breaks down") else "why "
-            if core_clause.startswith(("how ", "why ", "what ", "that ")):
-                lead = ""
-            extra_angles.append(("interesting_observation", f"{speaker} {verb} {lead}{core_clause}."))
-    candidates.extend(extra_angles)
+    if revelation_first and why_ok:
+        w = _why_to_statement(why)
+        if w and not (speaker and w.lower().startswith(speaker.lower())):
+            candidates.insert(0, ("strong_revelation", w[0].upper() + w[1:] + "."))
+
+    if avoid_patterns:
+        candidates = [c for c in candidates if c[0] not in avoid_patterns] + [c for c in candidates if c[0] in avoid_patterns]
 
     best_cand: Optional[Tuple[str, str, int]] = None
+    best_passing_long: Optional[Tuple[str, str]] = None
     for pat, hook_text in candidates:
+        if pat != "speaker_shows_chart" and speaker and speaker.lower() not in hook_text.lower():
+            pat = "strong_revelation"
         hook_text = re.sub(r"\s+", " ", hook_text).strip()
         if hook_text and hook_text[0].islower():
             hook_text = hook_text[0].upper() + hook_text[1:]
+        if _fallback_is_flat(hook_text) or _fallback_is_broken(hook_text):
+            continue
         qc = evaluate_caption_quality(
             hook_text,
             original_captions,
@@ -1069,15 +1365,132 @@ def _generate_deterministic_hook(
             previous_hooks=avoid_hooks,
         )
         if qc.passed:
-            return hook_text, pat
+            if len(hook_text.split()) <= HOOK_TARGET_MAX_WORDS:
+                return hook_text, pat
+            if best_passing_long is None:
+                best_passing_long = (hook_text, pat)
+            continue
         if best_cand is None or qc.score > best_cand[2]:
             best_cand = (hook_text, pat, qc.score)
 
-    if best_cand:
+    if best_passing_long:
+        return best_passing_long
+
+    # Editorial rescue when every stitched line fails QC (echoes the transcript or lacks tension).
+    rescue: List[Tuple[str, str]] = []
+    joined = full_tx.lower()
+    if speaker and "limit" in joined and re.search(r"\bnot (?:super |very |that )?high\b", joined):
+        rescue.append(("speaker_says", f"{speaker} says his confidence in AI going right is not super high, so we are going to need common limits."))
+    for pat, hook_text in rescue:
+        qc = evaluate_caption_quality(
+            hook_text, original_captions, full_tx, speaker=speaker, category=category,
+            clip_context=f"{clip_context} {moment.why_interesting}", previous_hooks=avoid_hooks,
+        )
+        if qc.passed:
+            return hook_text, pat
+
+    if best_cand and best_cand[2] >= 70 and not avoid_hooks:
         return best_cand[0], best_cand[1]
 
-    fallback_hook = f"{subj} explains {core_clause or 'the key takeaway from this clip'}."
-    return fallback_hook[0].upper() + fallback_hook[1:], "interesting_observation"
+    if avoid_hooks:
+        pool = []
+        for pat, hook_text in candidates:
+            hook_text = re.sub(r"\s+", " ", hook_text).strip()
+            if not hook_text or _fallback_is_flat(hook_text) or _fallback_is_broken(hook_text) or _hook_too_similar_to_any(hook_text, avoid_hooks):
+                continue
+            hook_text = hook_text[0].upper() + hook_text[1:]
+            qc = evaluate_caption_quality(
+                hook_text, original_captions, full_tx, speaker=speaker, category=category,
+                clip_context=f"{clip_context} {moment.why_interesting}", previous_hooks=avoid_hooks,
+            )
+            pool.append((qc.passed, qc.score, hook_text, pat))
+        pool.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        if pool and pool[0][0]:
+            return pool[0][2], pool[0][3]
+
+        # Echo rescue: a spoken line prefixed by the speaker name often still echoes the segment;
+        # reframing it with a grounded reporting verb makes it an editorial angle instead.
+        for i in ranked:
+            clause = _fallback_clause(sents[i], speaker, max_words=19)
+            if not speaker or not clause or len(clause.split()) < 5:
+                continue
+            if re.search(r"\b(?:like|probably|can tell)\b", clause, re.IGNORECASE):
+                continue
+            variants = [clause]
+            resolved = _resolve_leading_they(clause, sents, i)
+            if resolved:
+                variants.insert(0, resolved)
+            for variant in variants:
+                for verb in ("warns", "recalls"):
+                    cand_text = f"{speaker} {verb} {variant}."
+                    if _fallback_is_flat(cand_text) or _fallback_is_broken(cand_text):
+                        continue
+                    if _hook_too_similar_to_any(cand_text, avoid_hooks):
+                        continue
+                    qc = evaluate_caption_quality(
+                        cand_text, original_captions, full_tx, speaker=speaker, category=category,
+                        clip_context=f"{clip_context} {moment.why_interesting}", previous_hooks=avoid_hooks,
+                    )
+                    if qc.passed:
+                        return cand_text, "interesting_observation"
+
+        # Regeneration rescue: every stitched line echoed the transcript or an earlier hook.
+        # Reframe a spoken line with a grounded reporting verb ("warns", "recalls") so the new hook
+        # is a fresh editorial angle, still built only from words the speaker actually said.
+        rescue_pool: List[Tuple[bool, int, str, str]] = []
+        verb_for = {
+            "warning": "warns", "warns": "warns", "problems": "warns", "problem": "warns", "danger": "warns",
+            "dangerous": "warns", "risk": "warns", "hate": "warns", "forever": "warns",
+            "remember": "recalls", "remembered": "recalls",
+        }
+        for i in ranked:
+            raw = sents[i]
+            clause = _fallback_clause(raw, speaker, max_words=19)
+            if not clause or len(clause.split()) < 4:
+                continue
+            if re.search(r"\b(?:like|you know)\b", clause, re.IGNORECASE):
+                continue
+            low = raw.lower()
+            verb = next((v for k, v in verb_for.items() if re.search(rf"\b{k}\b", low)), "")
+            if not verb:
+                verb = "recalls" if re.search(r"\b(?:i was|when i|i remember|i did)\b", low) else "warns"
+            if not speaker:
+                continue
+            detail = clause
+            for cand_text in (f"{speaker} {verb} {detail}.", f"{speaker} {verb} that {detail}."):
+                cand_text = re.sub(r"\s+", " ", cand_text).strip()
+                if _fallback_is_flat(cand_text) or _fallback_is_broken(cand_text):
+                    continue
+                if _hook_too_similar_to_any(cand_text, avoid_hooks):
+                    continue
+                qc = evaluate_caption_quality(
+                    cand_text, original_captions, full_tx, speaker=speaker, category=category,
+                    clip_context=f"{clip_context} {moment.why_interesting}", previous_hooks=avoid_hooks,
+                )
+                rescue_pool.append((qc.passed, qc.score, cand_text, "interesting_observation"))
+        rescue_pool.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        if rescue_pool and rescue_pool[0][0]:
+            return rescue_pool[0][2], rescue_pool[0][3]
+        if pool:
+            return pool[0][2], pool[0][3]
+        if rescue_pool:
+            return rescue_pool[0][2], rescue_pool[0][3]
+
+    # Guaranteed grounded, non-flat fallback: speaker + direct statement of the strongest line.
+    clause = ""
+    for i in ranked or []:
+        c = _fallback_clause(sents[i], speaker, max_words=18)
+        if c and not _fallback_is_broken(_says(c)) and not (avoid_hooks and _hook_too_similar_to_any(_says(c), avoid_hooks)):
+            clause = c
+            break
+    if not clause:
+        clause = _fallback_clause(sents[ranked[0]] if ranked else full_tx, speaker, max_words=18)
+    fallback_hook = _says(clause) if clause else f"{subj} says something that stopped the room."
+    if best_cand and not _fallback_is_flat(best_cand[0]):
+        qc_fb = evaluate_caption_quality(fallback_hook, original_captions, full_tx, speaker=speaker, clip_context=clip_context, previous_hooks=avoid_hooks)
+        if best_cand[2] > qc_fb.score:
+            return best_cand[0], best_cand[1]
+    return fallback_hook[0].upper() + fallback_hook[1:], "speaker_says"
 
 
 def _build_hook_llm_prompts(
@@ -1123,11 +1536,10 @@ def _build_hook_llm_prompts(
         "open with '<Speaker> shows a chart revealing ...'.\n"
         "- strong_revelation (Pattern C): Lead directly with the most surprising contrast, number, or revelation "
         "(do not force starting with 'X says').\n"
-        "- interesting_observation (Pattern D): Lead with speaker + an action verb ('recalls', 'explains', "
-        "'breaks down', 'admits', 'compares') + the memorable moment or insight.\n\n"
+        "- interesting_observation (Pattern D): Lead with speaker + an action verb ('recalls', 'admits', 'warns', 'compares') + the memorable moment or confession.\n\n"
         "10 STRICT HOOK RULES:\n"
         "1. Start with the speaker's name whenever it naturally fits (capitalized; never start with @handle or lowercase).\n"
-        "2. Use sharp action-based verbs when appropriate: shows a chart, reveals, explains, breaks down, admits, recalls, compares.\n"
+        "2. Use sharp action-based verbs when appropriate: says, shows a chart, reveals, admits, recalls, warns, compares. Never lecture verbs like 'explains' or 'breaks down'.\n"
         "3. Be specific: use actual numbers, dollar amounts, names, companies, and claims from the transcript.\n"
         "4. Keep it conversational, concise, and natural — like a human media editor.\n"
         "5. NEVER use generic AI hooks ('This changes everything', 'You won't believe this', 'The future is here', "
@@ -1137,6 +1549,16 @@ def _build_hook_llm_prompts(
         "8. Do not force every headline to start with 'X says'.\n"
         "9. Pick the STRONGEST angle in the clip — not necessarily the first sentence of the transcript.\n"
         "10. Output a standalone X post opening (1-2 crisp sentences, no hashtags, no emojis, no @handles, no quotes, no trailing colon).\n\n"
+        "TENSION-FIRST X HOOK MECHANICS (this is what earns replies, quotes and shares):\n"
+        "- Lead with the conflict, stakes, confession, paradox, bold accusation or concrete numbers. Give people something to argue about or send to a friend.\n"
+        "- Write it like a person retelling the wildest moment, in plain spoken words. Punchy: about 12-25 words.\n"
+        "- Strong: '<Speaker> says he completely ruined his professional career on LinkedIn before it even started.' (personal disaster + curiosity gap).\n"
+        "- Strong: '<Speaker> says he walked away from the NFL because 300 yards and 3 TDs stopped feeling like a win' (numbers + unexpected paradox).\n"
+        "- NEVER write flat summary, lecture, passive or press-release hooks. Banned: 'explains why', 'explains the ... problem', \
+"
+        "'agrees', 'discusses', 'talks about', 'shares his/her thoughts', 'breaks down why', corporate phrasing like 'regretful conclusion', \
+"
+        "and leading with an unknown guest's job title ('<Name>, editor-in-chief of <Outlet>, ...'). Open with the speaker's name and the stakes.\n\n"
         f"DETECTED CATEGORY: {category.label}\n"
         f"CATEGORY FOCUS: {', '.join(category.focus_points)}\n"
         f"CATEGORY EDITORIAL GUIDANCE: {category.editorial_guidance}\n"

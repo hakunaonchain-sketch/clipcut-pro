@@ -247,6 +247,137 @@ def validate_and_build_moment(
     )
 
 
+
+# ---------------------------------------------------------------------------
+# Clip opening trim + under-60s ceiling (sentence-boundary safe)
+# ---------------------------------------------------------------------------
+
+# Moment length ceiling: exports add up to ~0.24 s padding after the last word, so 58.5 s keeps every clip < 60 s.
+CLIP_MAX_MOMENT_S = 58.5
+CLIP_MIN_MOMENT_S = 15.0
+_MAX_LEADING_TRIM_S = 12.0
+
+_FILLER_WORDS = {
+    "um", "uh", "yeah", "yes", "right", "okay", "ok", "so", "well", "sure", "exactly", "mm", "hmm", "mhm",
+    "like", "you", "know", "i", "mean", "and", "but", "no", "oh", "wow", "alright", "totally", "absolutely",
+}
+_HOST_PROMPT_RE = re.compile(
+    r"^(?:so\s+|and\s+|well\s+|okay\s+|ok\s+)?(?:let me ask|let's talk|lets talk|i want to ask|i wanted to ask|"
+    r"can you (?:tell|explain|talk|walk)|could you (?:tell|explain|talk|walk)|tell (?:us|me)|walk (?:us|me) through|"
+    r"what do you (?:think|make)|how do you (?:think|feel)|what's your take|whats your take|welcome|thanks for|"
+    r"thank you for|my (?:first )?question|next question|talk to (?:us|me) about|explain to (?:us|me))",
+    re.IGNORECASE,
+)
+_DANGLING_START_RE = re.compile(
+    r"^(?:and|but|so|because|which|that|or|then|also|anyway)\b",
+    re.IGNORECASE,
+)
+
+
+def _norm_word(w: str) -> str:
+    return re.sub(r"[^a-z0-9']", "", (w or "").lower().replace("’", "'"))
+
+
+def _sentence_groups(words: Sequence[WordToken]) -> List[List[WordToken]]:
+    groups: List[List[WordToken]] = []
+    buf: List[WordToken] = []
+    for w in words:
+        buf.append(w)
+        if w.word.rstrip(chr(34) + chr(39) + chr(0x201d)).endswith((chr(46), chr(63), chr(33))):
+            groups.append(buf)
+            buf = []
+    if buf:
+        groups.append(buf)
+    return groups
+
+
+def _is_weak_opening_sentence(sent: Sequence[WordToken], main_speaker: str) -> bool:
+    text = " ".join(w.word for w in sent).strip()
+    toks = [_norm_word(w.word) for w in sent if _norm_word(w.word)]
+    if not toks:
+        return True
+    if all(t in _FILLER_WORDS for t in toks) and len(toks) <= 6:
+        return True
+    if _HOST_PROMPT_RE.search(text):
+        return True
+    speakers = {w.speaker for w in sent if w.speaker}
+    if main_speaker and speakers and main_speaker not in speakers and text.endswith("?"):
+        return True
+    if len(toks) <= 3 and text.endswith("?"):
+        return True
+    return False
+
+
+def tighten_moment_opening(
+    moment: "Moment",
+    transcript: TranscriptResult,
+    *,
+    max_moment_s: float = CLIP_MAX_MOMENT_S,
+    min_moment_s: float = CLIP_MIN_MOMENT_S,
+) -> "Moment":
+    """Open the clip on the bold claim instead of slow host buildup/filler, and keep it under 60 s.
+
+    Only moves boundaries to complete sentence boundaries (word tokens ending in . ? !), never
+    below min_moment_s, and rebuilds the verbatim transcript from the exact word tokens.
+    """
+    words = [w for w in transcript.words if moment.word_start_id <= w.id <= moment.word_end_id]
+    if len(words) < 4:
+        return moment
+    groups = _sentence_groups(words)
+    if len(groups) < 2:
+        return moment
+
+    counts: Dict[str, int] = {}
+    for w in words:
+        if w.speaker:
+            counts[w.speaker] = counts.get(w.speaker, 0) + 1
+    main_speaker = max(counts, key=counts.get) if counts else ""
+
+    start_g = 0
+    trimmed_s = 0.0
+    while start_g < len(groups) - 1 and _is_weak_opening_sentence(groups[start_g], main_speaker):
+        cand_groups = groups[start_g + 1:]
+        cand_dur = cand_groups[-1][-1].end - cand_groups[0][0].start
+        add = groups[start_g][-1].end - groups[start_g][0].start
+        if cand_dur < min_moment_s or trimmed_s + add > _MAX_LEADING_TRIM_S:
+            break
+        # Don't open on a dangling conjunction fragment if the sentence before was substantive.
+        trimmed_s += add
+        start_g += 1
+
+    kept = groups[start_g:]
+    # Under-60s ceiling: end earlier on the last complete sentence that fits.
+    end_g = len(kept) - 1
+    while end_g > 0 and (kept[end_g][-1].end - kept[0][0].start) > max_moment_s:
+        if (kept[end_g - 1][-1].end - kept[0][0].start) < min_moment_s:
+            break
+        end_g -= 1
+    kept = kept[: end_g + 1]
+
+    new_words = [w for g in kept for w in g]
+    if not new_words or (new_words[0].id == moment.word_start_id and new_words[-1].id == moment.word_end_id):
+        return moment
+
+    w_start_id, w_end_id = new_words[0].id, new_words[-1].id
+    s_id = next((sg.id for sg in transcript.segments if sg.word_start_id <= w_start_id <= sg.word_end_id), moment.segment_start_id)
+    e_id = next((sg.id for sg in transcript.segments if sg.word_start_id <= w_end_id <= sg.word_end_id), moment.segment_end_id)
+    start_s = new_words[0].start
+    end_s = new_words[-1].end
+    verbatim = " ".join(w.word for w in new_words).strip()
+
+    moment.start_s = start_s
+    moment.end_s = end_s
+    moment.duration_s = round(end_s - start_s, 3)
+    moment.start_ts = format_timestamp(start_s)
+    moment.end_ts = format_timestamp(end_s)
+    moment.word_start_id = w_start_id
+    moment.word_end_id = w_end_id
+    moment.segment_start_id = s_id
+    moment.segment_end_id = e_id
+    moment.verbatim_transcript = verbatim
+    moment.opening_sentence = _extract_opening_sentence(verbatim)
+    return moment
+
 from clipengine.llm import DEFAULT_GROQ_MODELS as DEFAULT_GROQ_LLM_MODELS, call_llm_json
 
 
@@ -405,5 +536,13 @@ def detect_moments(
 
     # Never hand a moment without spoken text to captioning.
     validated = [m for m in validated if (m.verbatim_transcript or "").strip()]
+    # Open on the bold claim (skip slow host buildup/filler) and keep clips under 60 s, on sentence boundaries.
+    tightened: List[Moment] = []
+    for m in validated:
+        try:
+            tightened.append(tighten_moment_opening(m, transcript, min_moment_s=min(min_moment_s, CLIP_MIN_MOMENT_S)))
+        except Exception:
+            tightened.append(m)
+    validated = [m for m in tightened if (m.verbatim_transcript or "").strip()]
     deduped = _dedupe_overlapping(validated)
     return rank_top_moments(deduped, top_n=min(10, max_moments))
