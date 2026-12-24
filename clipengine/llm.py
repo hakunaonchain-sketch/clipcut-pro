@@ -21,6 +21,7 @@ DEFAULT_GROQ_MODELS: tuple[str, ...] = (
     "openai/gpt-oss-120b",
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-20b",
+    "allam-2-7b",
 )
 
 DEFAULT_GEMINI_MODELS: tuple[str, ...] = (
@@ -32,36 +33,50 @@ DEFAULT_GEMINI_MODELS: tuple[str, ...] = (
 _COOLDOWN_UNTIL: dict[str, float] = {}
 _TRANSIENT_BACKOFFS: tuple[float, ...] = (4.0, 10.0, 20.0)
 
-# Models that returned HTTP 429 at any point in this process. They are skipped for the rest of the
-# process once their cooldown ends too, so rotation never spends requests re-probing a model that
-# already rate-limited us (e.g. daily limits). Cleared by reset_cooldowns().
-_RATE_LIMITED: set[str] = set()
-_RATE_LOCK = __import__("threading").Lock()
+_COOLDOWN_LOCK = __import__("threading").Lock()
+_DAILY_COOLDOWN_MAX_S = 1800.0
+_SHORT_WAIT_MAX_S = 35.0
 
 
-def _mark_rate_limited(key: str) -> None:
-    with _RATE_LOCK:
-        _RATE_LIMITED.add(key)
+def _is_daily_rate_limit(resp: requests.Response, cooldown_s: float) -> bool:
+    low = (resp.text or "").lower()
+    if any(k in low for k in ("per day", "requests per day", "tokens per day", "tpd", "rpd")):
+        return True
+    return cooldown_s > 300.0
+
+
+def _record_429_cooldown(key: str, resp: requests.Response) -> float:
+    """Record a timed cooldown for a 429 response without permanently blacklisting the model.
+
+    - Daily limits (TPD/RPD or retry-after > 300s): timed cooldown up to 30 min (recovers after reset).
+    - Short per-minute limits (TPM/RPM or retry-after <= 90s): short timed cooldown only.
+    """
+    raw_cd = _parse_retry_seconds(resp)
+    if _is_daily_rate_limit(resp, raw_cd):
+        cd = min(max(raw_cd, 300.0), _DAILY_COOLDOWN_MAX_S)
+    else:
+        cd = max(1.0, min(raw_cd, 90.0))
+    with _COOLDOWN_LOCK:
+        _COOLDOWN_UNTIL[key] = time.monotonic() + cd
+    return cd
 
 
 def _skip_model(key: str, now: float) -> bool:
-    if _COOLDOWN_UNTIL.get(key, 0.0) > now:
-        return True
-    return key in _RATE_LIMITED
+    with _COOLDOWN_LOCK:
+        return _COOLDOWN_UNTIL.get(key, 0.0) > now
 
 
 def reset_cooldowns() -> None:
     """Clear in-process rate-limit cooldowns (useful for tests)."""
-    _COOLDOWN_UNTIL.clear()
-    with _RATE_LOCK:
-        _RATE_LIMITED.clear()
+    with _COOLDOWN_LOCK:
+        _COOLDOWN_UNTIL.clear()
 
 
 def _parse_retry_seconds(resp: requests.Response) -> float:
     hdr = resp.headers.get("retry-after")
     if hdr:
         try:
-            return max(5.0, min(float(hdr), 3600.0))
+            return max(1.0, min(float(hdr), 3600.0))
         except ValueError:
             pass
     text = resp.text or ""
@@ -70,8 +85,8 @@ def _parse_retry_seconds(resp: requests.Response) -> float:
         hours = int(m.group(1) or 0)
         mins = int(m.group(2) or 0)
         secs = float(m.group(3) or 0.0)
-        return max(5.0, min(hours * 3600 + mins * 60 + secs, 3600.0))
-    return 120.0
+        return max(1.0, min(hours * 3600 + mins * 60 + secs, 3600.0))
+    return 60.0
 
 
 def _strip_json_fences(raw: str) -> str:
@@ -154,9 +169,7 @@ def _call_groq_single(
 
     assert resp is not None
     if resp.status_code == 429:
-        cooldown = _parse_retry_seconds(resp)
-        _COOLDOWN_UNTIL[f"groq:{model}"] = time.monotonic() + cooldown
-        _mark_rate_limited(f"groq:{model}")
+        _record_429_cooldown(f"groq:{model}", resp)
         return None, f"Groq HTTP 429 ({model}): {resp.text[:220]}", True
 
     if resp.status_code == 413:
@@ -236,8 +249,7 @@ def _call_gemini_single(
 
     assert resp is not None
     if resp.status_code == 429:
-        _COOLDOWN_UNTIL[f"gemini:{model}"] = time.monotonic() + _parse_retry_seconds(resp)
-        _mark_rate_limited(f"gemini:{model}")
+        _record_429_cooldown(f"gemini:{model}", resp)
         return None, f"Gemini HTTP 429 ({model}): {resp.text[:220]}", True
 
     if resp.status_code in (400, 404) or resp.status_code >= 500:
@@ -319,6 +331,26 @@ def call_llm_json(
     res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors)
     if res is not None:
         return res
+
+    # If every configured model is only in a short per-minute cooldown (<= 35s), wait the shortest
+    # remaining cooldown once and retry so a single busy minute never fails a job.
+    active_keys: list[str] = []
+    if groq_key:
+        active_keys.extend(f"groq:{m}" for m in _ordered_models(model, "GROQ_LLM_MODEL", DEFAULT_GROQ_MODELS))
+    if gemini_key:
+        active_keys.extend(f"gemini:{m}" for m in _ordered_models(None, "GEMINI_LLM_MODEL", DEFAULT_GEMINI_MODELS))
+    now = time.monotonic()
+    with _COOLDOWN_LOCK:
+        short_waits = [
+            _COOLDOWN_UNTIL[k] - now
+            for k in active_keys
+            if k in _COOLDOWN_UNTIL and 0.0 < (_COOLDOWN_UNTIL[k] - now) <= _SHORT_WAIT_MAX_S
+        ]
+    if short_waits:
+        time.sleep(min(min(short_waits) + 0.5, _SHORT_WAIT_MAX_S + 0.5))
+        res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors)
+        if res is not None:
+            return res
 
     summary = " | ".join(errors[-3:]) if errors else "All configured LLM providers are currently in rate-limit cooldown."
     raise RuntimeError(f"All LLM models failed or hit rate limits: {summary}")

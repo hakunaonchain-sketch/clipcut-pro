@@ -275,7 +275,7 @@ class TestGroq429Skipping(unittest.TestCase):
             mdl = kwargs["json"]["model"]
             calls.append(mdl)
             if mdl == "openai/gpt-oss-120b":
-                return _FakeResp(429, '{"error":{"message":"Rate limit reached. Please try again in 1s."}}')
+                return _FakeResp(429, '{"error":{"message":"Rate limit reached on requests per day (RPD). Please try again in 15m."}}')
             return _FakeResp(200, {"choices": [{"message": {"content": '{"ok": true}'}}]})
 
         with mock.patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test", "GEMINI_API_KEY": ""}, clear=False), \
@@ -283,8 +283,6 @@ class TestGroq429Skipping(unittest.TestCase):
              mock.patch("clipengine.llm.time.sleep", lambda s: None):
             llm.call_llm_json("s", "u")
             self.assertEqual(calls.count("openai/gpt-oss-120b"), 1, "no same-model retry after 429")
-            # Pretend the cooldown already expired: the model must still be skipped for this process.
-            llm._COOLDOWN_UNTIL.clear()
             calls.clear()
             llm.call_llm_json("s", "u")
             llm.call_llm_json("s", "u")
@@ -304,7 +302,7 @@ class TestGroq429Skipping(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 llm.call_llm_json("s", "u")
             first = len(calls)
-            self.assertEqual(first, 3)
+            self.assertEqual(first, len(llm.DEFAULT_GROQ_MODELS))
             with self.assertRaises(RuntimeError):
                 llm.call_llm_json("s", "u")
             self.assertEqual(len(calls), first, "exhausted models are not probed again")

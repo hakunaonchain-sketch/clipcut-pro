@@ -470,6 +470,196 @@ def _build_detection_prompts(
     return system, user
 
 
+_HEURISTIC_NUMBER_RE = re.compile(
+    r"\$\s?\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:billion|million|trillion|thousand))?|"
+    r"\b\d+(?:\.\d+)?\s*(?:%|percent|billion|million|trillion|x)\b|\b\d{2,}\b",
+    re.IGNORECASE,
+)
+_HEURISTIC_TENSION_RE = re.compile(
+    r"\b(?:bankrupt|bankruptcy|recession|bail\s*(?:them\s*)?out|bailout|collapse|crash|never|"
+    r"ruined|tanked|lost|million|billion|admit|admits|secret|truth|wrong|lie|lied|hate|hates|"
+    r"broke|broken|fired|dictated|resentment|limits?|proofs?|wiped out|out of business|"
+    r"commitments|scam|debt|default|warning|warns|regret|mistake|forever|stopped)\b",
+    re.IGNORECASE,
+)
+_HEURISTIC_ENTITY_RE = re.compile(r"(?<!^)(?<![.!?]\s)\b[A-Z][a-zA-Z0-9&'.-]{2,}\b")
+
+
+def _heuristic_window_scores(
+    window_groups: Sequence[Sequence[WordToken]],
+    main_speaker: str,
+) -> Tuple[float, float, float, str, List[str]]:
+    """Score a sentence-aligned candidate window on X-native viral triggers (0-10 sub-scores)."""
+    words = [w for g in window_groups for w in g]
+    text = " ".join(w.word for w in words).strip()
+    if not text:
+        return 0.0, 0.0, 0.0, "", []
+
+    nums = _HEURISTIC_NUMBER_RE.findall(text)
+    tensions = set(m.lower() for m in _HEURISTIC_TENSION_RE.findall(text))
+    entities = set(_HEURISTIC_ENTITY_RE.findall(text))
+
+    clean_open = not _is_weak_opening_sentence(window_groups[0], main_speaker)
+    clean_end = not _is_weak_trailing_sentence(window_groups[-1], main_speaker)
+    complete_end = text.endswith((".", "?", "!", '"', "”"))
+
+    # Calibrate 0-10 sub-scores so genuine concrete bangers hit ~80-90 editorial_score while
+    # bland/filler windows land < 75 and get filtered cleanly.
+    hook = 6.2
+    hook += min(1.8, 0.75 * len(tensions))
+    hook += min(1.0, 0.65 * len(nums))
+    hook += 0.55 if len(entities) >= 2 else (0.3 if entities else 0.0)
+    if clean_open:
+        hook += 0.45
+    else:
+        hook -= 1.0
+
+    standalone = 6.4
+    if clean_open and clean_end and complete_end:
+        standalone += 1.4
+    elif complete_end:
+        standalone += 0.6
+    if len(words) >= 35:
+        standalone += 0.6
+    if entities or nums:
+        standalone += 0.5
+
+    share = 6.0
+    share += min(1.7, 0.65 * len(tensions))
+    share += min(1.0, 0.6 * len(nums))
+    share += min(0.7, 0.35 * len(entities))
+    if clean_end:
+        share += 0.3
+
+    standalone = round(max(0.0, min(9.5, standalone)), 2)
+    hook = round(max(0.0, min(9.5, hook)), 2)
+    share = round(max(0.0, min(9.5, share)), 2)
+
+    matched: List[str] = []
+    if nums:
+        matched.append("Financial insights")
+    if len(tensions) >= 2:
+        matched.append("Strong opinions")
+    if entities:
+        matched.append("Surprising revelations")
+    if len(words) >= 45:
+        matched.append("Personal stories")
+
+    why_bits: List[str] = []
+    if nums:
+        why_bits.append(f"concrete stakes ({nums[0]})")
+    if entities:
+        why_bits.append("named entities (" + ", ".join(sorted(entities)[:2]) + ")")
+    if tensions:
+        why_bits.append("high-tension claim (" + ", ".join(sorted(tensions)[:2]) + ")")
+    why = "Local heuristic pick: " + (", ".join(why_bits) if why_bits else "standalone spoken segment")
+    return standalone, hook, share, why, matched
+
+
+def _heuristic_detect_moments(
+    transcript: TranscriptResult,
+    *,
+    max_moments: int = 10,
+    min_duration_s: float = 15.0,
+    max_duration_s: float = 180.0,
+    min_standalone_score: float = 7.0,
+    min_composite_score: float = 7.0,
+) -> List[Moment]:
+    """Local deterministic moment finder used automatically when all LLM providers fail/rate-limit.
+
+    Scans 25-55s sentence-aligned windows (falling back to min_duration_s..58.5s on shorter clips),
+    scores concrete X-native signals, trims both ends, and returns validated ranked moments.
+    """
+    words = list(transcript.words or [])
+    if len(words) < 6:
+        return []
+    groups = _sentence_groups(words)
+    if not groups:
+        return []
+
+    counts: Dict[str, int] = {}
+    for w in words:
+        if w.speaker:
+            counts[w.speaker] = counts.get(w.speaker, 0) + 1
+    main_speaker = max(counts, key=counts.get) if counts else "Speaker 1"
+
+    total_dur = words[-1].end - words[0].start
+    target_min_s = 25.0 if total_dur >= 30.0 else min(min_duration_s, max(5.0, total_dur * 0.7))
+    target_max_s = min(55.0, max_duration_s, CLIP_MAX_MOMENT_S)
+
+    raw_candidates: List[Tuple[float, dict]] = []
+    n_g = len(groups)
+    for i in range(n_g):
+        if _is_weak_opening_sentence(groups[i], main_speaker) and i + 1 < n_g:
+            continue
+        start_t = groups[i][0].start
+        best_j = None
+        best_rank = -1.0
+        best_cand = None
+        for j in range(i, n_g):
+            dur = groups[j][-1].end - start_t
+            if dur < target_min_s:
+                continue
+            if dur > target_max_s:
+                break
+            win = groups[i : j + 1]
+            st, hk, sh, why, matched = _heuristic_window_scores(win, main_speaker)
+            rank_val = st * 0.4 + hk * 0.35 + sh * 0.25
+            if rank_val > best_rank:
+                best_rank = rank_val
+                best_j = j
+                best_cand = {
+                    "word_start_id": win[0][0].id,
+                    "word_end_id": win[-1][-1].id,
+                    "speaker": win[0][0].speaker or main_speaker,
+                    "matched_criteria": matched,
+                    "why_interesting": why,
+                    "standalone_score": st,
+                    "hook_score": hk,
+                    "shareability_score": sh,
+                }
+        if best_cand is not None:
+            raw_candidates.append((best_rank, best_cand))
+
+    # If the whole transcript is shorter than target_min_s (e.g. a 20s clip), evaluate the full span.
+    if not raw_candidates and total_dur >= min_duration_s and total_dur <= max_duration_s:
+        st, hk, sh, why, matched = _heuristic_window_scores(groups, main_speaker)
+        raw_candidates.append((
+            st * 0.4 + hk * 0.35 + sh * 0.25,
+            {
+                "word_start_id": words[0].id,
+                "word_end_id": words[-1].id,
+                "speaker": words[0].speaker or main_speaker,
+                "matched_criteria": matched,
+                "why_interesting": why,
+                "standalone_score": st,
+                "hook_score": hk,
+                "shareability_score": sh,
+            },
+        ))
+
+    raw_candidates.sort(key=lambda t: t[0], reverse=True)
+    validated: List[Moment] = []
+    for _, cand in raw_candidates[: max(20, max_moments * 3)]:
+        try:
+            m = validate_and_build_moment(
+                cand,
+                transcript,
+                min_duration_s=min_duration_s,
+                max_duration_s=max_duration_s,
+                min_standalone_score=min_standalone_score,
+                min_composite_score=min_composite_score,
+            )
+            m = tighten_moment_opening(m, transcript, min_moment_s=min(min_duration_s, CLIP_MIN_MOMENT_S))
+            if (m.verbatim_transcript or "").strip():
+                validated.append(m)
+        except MomentValidationError:
+            continue
+
+    deduped = _dedupe_overlapping(validated)
+    return rank_top_moments(deduped, top_n=min(10, max_moments))
+
+
 def _dedupe_overlapping(moments: List[Moment], max_overlap_ratio: float = 0.35) -> List[Moment]:
     ranked = sorted(moments, key=lambda m: (m.editorial_score, m.standalone_score, m.hook_score), reverse=True)
     kept: List[Moment] = []
@@ -538,9 +728,13 @@ def detect_moments(
         overlap = min(10, max(1, len(chunk) // 6)) if len(chunk) > 2 else 0
         idx = max(idx + 1, j - overlap)
 
+    all_llm_failed: Optional[Exception] = None
     if len(chunks) == 1:
         sys_p, usr_p = _build_detection_prompts(chunks[0], title=title, channel=channel, max_candidates=max_moments)
-        raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
+        try:
+            raw_candidates.extend(_extract_moments_list(caller(sys_p, usr_p)))
+        except Exception as exc:
+            all_llm_failed = exc
     else:
         chunk_errors: List[Exception] = []
         succeeded_chunks = 0
@@ -565,7 +759,22 @@ def detect_moments(
             else:
                 chunk_errors.append(exc)
         if succeeded_chunks == 0 and chunk_errors:
-            raise chunk_errors[-1]
+            all_llm_failed = chunk_errors[-1]
+
+    if all_llm_failed is not None:
+        print(
+            f"[moments] All LLM providers failed/rate-limited ({str(all_llm_failed)[:180]}); "
+            "falling back to local heuristic moment finder.",
+            flush=True,
+        )
+        return _heuristic_detect_moments(
+            transcript,
+            max_moments=max_moments,
+            min_duration_s=min_duration_s,
+            max_duration_s=max_duration_s,
+            min_standalone_score=min_standalone_score,
+            min_composite_score=min_composite_score,
+        )
 
     validated: List[Moment] = []
     for cand in raw_candidates:
