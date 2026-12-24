@@ -45,6 +45,7 @@ def make_moment(tx: str, rank: int = 1) -> Moment:
         verbatim_transcript=tx, speaker="Speaker 1", opening_sentence=tx[:40],
         why_interesting="daily bias is the wrong way to read the chart", standalone_score=9.0, hook_score=8.0,
         shareability_score=8.0, overall_ranking=rank, composite_score=8.4,
+        editorial_score=86.0,
     )
 
 

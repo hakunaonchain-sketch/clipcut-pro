@@ -25,6 +25,11 @@ from .cutter import compute_safe_boundaries, render_final_export, render_preview
 from .digest import DigestSettingsStore, run_daily_digest
 from .ingest import SOURCE_LABELS, classify_text_url, extract_first_url, ingest_source
 from .moments import Moment, detect_moments
+from .ranking import (
+    filter_qualifying_moments,
+    format_no_qualifying_message,
+    min_qualifying_score,
+)
 from .monitor import SourceMonitor
 from .queue_manager import ClipJob, ClipJobQueue, JobStatus
 from .subtitles import SubtitleCue, build_clip_words, edit_subtitles, group_words_into_cues
@@ -182,7 +187,7 @@ def format_moment_card(
     style = active_caption.get("style", "premium_x")
     style_label = "Premium X" if style == "premium_x" else PACK_STYLE_LABELS.get(style, style)
     lines = [
-        f"Moment #{m.overall_ranking} (Job {job_id}, idx {moment_idx})",
+        f"Moment #{m.overall_ranking} (Job {job_id}, idx {moment_idx}) · Score {m.editorial_score:.1f}/100",
     ]
     if caption_pack:
         if caption_pack.get("clip_title"):
@@ -301,6 +306,27 @@ class ClipEngineTelegramController:
         info = ingest_source(src, workdir, max_height=1080)
         tx = transcribe_media(info.source_path, workdir)
         moments = detect_moments(tx, title=info.title, channel=info.channel, max_moments=10)
+        if (job.payload or {}).get("qualifying_override"):
+            # Owner pressed "Send top clip anyway": keep only the single best-scored moment.
+            moments = sorted(moments, key=lambda m: m.editorial_score, reverse=True)[:1]
+        else:
+            # Strict qualifying-score filter BEFORE caption generation (Groq) and any cutting/export.
+            bar = min_qualifying_score()
+            found = len(moments)
+            best = max((m.editorial_score for m in moments), default=None)
+            moments, _dropped = filter_qualifying_moments(moments, threshold=bar)
+            if not moments:
+                self.tg.send_message(
+                    chat_id,
+                    f"Job {job.job_id}: " + format_no_qualifying_message(bar, best, found)
+                    + (" Use the button to send the top clip anyway." if found else ""),
+                    reply_markup=(
+                        {"inline_keyboard": [[{"text": "Send top clip anyway", "callback_data": f"ce:sendtop:{job.job_id}"}]]}
+                        if found else None
+                    ),
+                )
+                return {"media": info.to_dict(), "moments": [], "awaiting_preview": False,
+                        "qualifying_threshold": bar, "best_score": best, "candidates_found": found}
 
         if not moments:
             self.tg.send_message(
@@ -700,6 +726,23 @@ class ClipEngineTelegramController:
 
         return False
 
+    def _handle_send_top(self, chat_id: int, job_id: str) -> bool:
+        """Override button: re-run the job but send only the single top-scored clip."""
+        job = self.queue.get_job(job_id)
+        if not job or int(job.chat_id) != int(chat_id):
+            self.tg.send_message(chat_id, f"Job {job_id} not found.")
+            return True
+        try:
+            new_job = self.queue.enqueue(
+                chat_id, job.source, source_type=job.source_type,
+                payload={**(job.payload or {}), "qualifying_override": True, "override_of": job_id},
+            )
+        except RuntimeError as exc:
+            self.tg.send_message(chat_id, str(exc))
+            return True
+        self.tg.send_message(chat_id, f"Queued job {new_job.job_id}: sending the top-scored clip from job {job_id} anyway.")
+        return True
+
     def handle_callback(self, cb: dict) -> bool:
         data = str(cb.get("data") or "")
         if not data.startswith("ce:"):
@@ -716,6 +759,9 @@ class ClipEngineTelegramController:
 
         parts = data.split(":")
         action = parts[1] if len(parts) > 1 else ""
+
+        if action == "sendtop" and len(parts) >= 3:
+            return self._handle_send_top(chat_id, parts[2])
 
         if action == "qvid" and len(parts) >= 3:
             vid = parts[2]

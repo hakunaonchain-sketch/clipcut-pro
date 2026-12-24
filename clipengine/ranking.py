@@ -1,6 +1,7 @@
 """Sophisticated 0-100 Editorial Clip-Ranking System."""
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -275,3 +276,60 @@ def rank_top_moments(moments: Sequence, top_n: int = 10) -> List:
     for idx, m in enumerate(ordered, start=1):
         m.overall_ranking = idx
     return ordered
+
+
+# ---------------------------------------------------------------------------
+# Qualifying-score filter (strict): only clips whose 0-100 editorial_score meets the bar
+# are captioned and sent. Default 80/100 = roughly "strong on every 0-10 dimension"
+# (8/8/8 scores ~78, 8.5/8.5/8 scores ~81 on the repo's real transcripts). Override with
+# the MIN_QUALIFYING_SCORE env var (0-100).
+# ---------------------------------------------------------------------------
+
+DEFAULT_MIN_QUALIFYING_SCORE = 80.0
+MAX_SENT_CLIPS = 10  # existing cap from detect_moments(max_moments=10)
+
+
+def min_qualifying_score() -> float:
+    raw = (os.environ.get("MIN_QUALIFYING_SCORE") or "").strip()
+    if not raw:
+        return DEFAULT_MIN_QUALIFYING_SCORE
+    try:
+        val = float(raw)
+    except ValueError:
+        return DEFAULT_MIN_QUALIFYING_SCORE
+    if val != val:  # NaN
+        return DEFAULT_MIN_QUALIFYING_SCORE
+    return max(0.0, min(100.0, val))
+
+
+def filter_qualifying_moments(
+    moments: Sequence,
+    threshold: Optional[float] = None,
+    max_clips: int = MAX_SENT_CLIPS,
+) -> Tuple[List, List]:
+    """Split moments into (qualifying, dropped).
+
+    Qualifying = editorial_score >= threshold, sorted highest score first, capped at max_clips.
+    Ranking numbers (overall_ranking) are reassigned 1..N in that order.
+    """
+    bar = min_qualifying_score() if threshold is None else float(threshold)
+    ordered = sorted(
+        moments,
+        key=lambda m: (getattr(m, "editorial_score", 0.0), getattr(m, "standalone_score", 0.0), getattr(m, "hook_score", 0.0)),
+        reverse=True,
+    )
+    qualifying = [m for m in ordered if float(getattr(m, "editorial_score", 0.0) or 0.0) >= bar]
+    dropped = [m for m in ordered if float(getattr(m, "editorial_score", 0.0) or 0.0) < bar]
+    if max_clips and max_clips > 0:
+        dropped = qualifying[max_clips:] + dropped
+        qualifying = qualifying[:max_clips]
+    for idx, m in enumerate(qualifying, start=1):
+        m.overall_ranking = idx
+    return qualifying, dropped
+
+
+def format_no_qualifying_message(threshold: float, best_score: Optional[float], found: int) -> str:
+    bar = f"{threshold:g}"
+    if not found or best_score is None:
+        return f"No clips passed the {bar}/100 bar (no scored clips were found)."
+    return f"No clips passed the {bar}/100 bar (best found: {best_score:.0f}/100)."

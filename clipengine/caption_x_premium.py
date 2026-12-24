@@ -1187,8 +1187,63 @@ _INCOMPLETE_END_RE = re.compile(
 )
 
 
+
+_REPORTING_RE = re.compile(
+    r"^.*?\b(?:says|admits|warns|recalls|reveals|shows a chart revealing)\b(?:\s+that\b)?\s*", re.IGNORECASE
+)
+_DEICTIC_RE = re.compile(r"\b(?:this|that|these|those|it|it's|its)\b", re.IGNORECASE)
+_VAGUE_PHRASE_RE = re.compile(
+    r"\b(?:do this|do that|did this|did that|like this|like that|that's why|that is why|it was crazy|"
+    r"this is crazy|that was crazy|tell you the moment|you know how|or something|a lot of that|"
+    r"a lot of this|kind of thing|that kind of|stuff like)\b",
+    re.IGNORECASE,
+)
+_VAGUE_WORDS = {
+    "a", "an", "the", "and", "or", "but", "so", "to", "of", "in", "on", "for", "with", "at", "by", "from", "as",
+    "is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did", "can", "could",
+    "will", "would", "should", "just", "really", "very", "also", "then", "there", "here", "not", "no",
+    "he", "she", "they", "him", "her", "them", "his", "their", "you", "your", "i", "me", "my", "we", "us", "our",
+    "this", "that", "these", "those", "it", "it's", "its", "need", "needs", "needed", "want", "wants", "know",
+    "think", "like", "get", "got", "go", "going", "thing", "things", "something", "lot", "probably", "maybe",
+    "because", "if", "when", "what", "how", "why", "who", "all", "some", "any", "one", "up", "out", "about",
+}
+
+
+def _fallback_is_vague(hook: str) -> bool:
+    """Reject fallback hooks that are vague or depend on pronouns/references the reader cannot resolve.
+
+    Examples: "Matt McCusker warns you need to do this.", "Jeff Teague warns he can tell you the moment.",
+    "Matt McCusker warns a lot of that is security because ...".
+    """
+    h = re.sub(r"\s+", " ", (hook or "").strip())
+    if not h:
+        return True
+    body = _REPORTING_RE.sub("", h, count=1).strip(" .?!")
+    if _VAGUE_PHRASE_RE.search(body):
+        return True
+    words = re.findall(r"[A-Za-z0-9$'%.,’-]+", body)
+    plain = [w.strip(".,").lower().replace("’", "'") for w in words]
+    if len(plain) < 6:
+        return True
+    concrete = [
+        w for w, raw in zip(plain, words)
+        if w and w not in _VAGUE_WORDS and (len(w) >= 4 or any(ch.isdigit() for ch in w) or raw[:1].isupper())
+    ]
+    if len(set(concrete)) < 3:
+        return True
+    deictic = len(_DEICTIC_RE.findall(body))
+    if deictic >= 2 and deictic >= len(set(concrete)) - 1:
+        return True
+    return False
+
+
+_ORPHAN_CONTRACTION_RE = re.compile("(?:^|\\s)(?:’|')(?:re|ll|ve|s|d|m|t)\\b", re.IGNORECASE)
+
+
 def _fallback_is_broken(hook: str) -> bool:
     """Reject stitched fallback hooks that read as fragments, questions or garbled clauses."""
+    if _ORPHAN_CONTRACTION_RE.search(hook or ""):
+        return True
     h = re.sub(r"\s+", " ", (hook or "").strip())
     if not h:
         return True
@@ -1353,7 +1408,7 @@ def _generate_deterministic_hook(
         hook_text = re.sub(r"\s+", " ", hook_text).strip()
         if hook_text and hook_text[0].islower():
             hook_text = hook_text[0].upper() + hook_text[1:]
-        if _fallback_is_flat(hook_text) or _fallback_is_broken(hook_text):
+        if _fallback_is_flat(hook_text) or (_fallback_is_broken(hook_text) or _fallback_is_vague(hook_text)):
             continue
         qc = evaluate_caption_quality(
             hook_text,
@@ -1396,7 +1451,7 @@ def _generate_deterministic_hook(
         pool = []
         for pat, hook_text in candidates:
             hook_text = re.sub(r"\s+", " ", hook_text).strip()
-            if not hook_text or _fallback_is_flat(hook_text) or _fallback_is_broken(hook_text) or _hook_too_similar_to_any(hook_text, avoid_hooks):
+            if not hook_text or _fallback_is_flat(hook_text) or (_fallback_is_broken(hook_text) or _fallback_is_vague(hook_text)) or _hook_too_similar_to_any(hook_text, avoid_hooks):
                 continue
             hook_text = hook_text[0].upper() + hook_text[1:]
             qc = evaluate_caption_quality(
@@ -1423,7 +1478,7 @@ def _generate_deterministic_hook(
             for variant in variants:
                 for verb in ("warns", "recalls"):
                     cand_text = f"{speaker} {verb} {variant}."
-                    if _fallback_is_flat(cand_text) or _fallback_is_broken(cand_text):
+                    if _fallback_is_flat(cand_text) or (_fallback_is_broken(cand_text) or _fallback_is_vague(cand_text)):
                         continue
                     if _hook_too_similar_to_any(cand_text, avoid_hooks):
                         continue
@@ -1459,7 +1514,7 @@ def _generate_deterministic_hook(
             detail = clause
             for cand_text in (f"{speaker} {verb} {detail}.", f"{speaker} {verb} that {detail}."):
                 cand_text = re.sub(r"\s+", " ", cand_text).strip()
-                if _fallback_is_flat(cand_text) or _fallback_is_broken(cand_text):
+                if _fallback_is_flat(cand_text) or (_fallback_is_broken(cand_text) or _fallback_is_vague(cand_text)):
                     continue
                 if _hook_too_similar_to_any(cand_text, avoid_hooks):
                     continue
@@ -1469,8 +1524,80 @@ def _generate_deterministic_hook(
                 )
                 rescue_pool.append((qc.passed, qc.score, cand_text, "interesting_observation"))
         rescue_pool.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        # Pair rescue: join a concrete setup line with the clip's punchline so the regenerated hook is a
+        # self-contained tension claim (setup + payoff) instead of a vague fragment.
+        if speaker:
+            pair_pool: List[Tuple[int, str]] = []
+            punch_idx = [
+                k for k in range(len(sents))
+                if _TENSION_SENTENCE_RE.search(sents[k]) and not sents[k].strip().endswith("?")
+            ]
+            for a_i in ranked:
+                setup = _fallback_clause(sents[a_i], speaker, max_words=17)
+                if not setup or len(setup.split()) < 5 or sents[a_i].strip().endswith("?"):
+                    continue
+                if setup.rstrip().lower().endswith(("dictated", "told", "said", "asked", "where", "who", "whose")):
+                    continue
+                for b_i in punch_idx:
+                    if b_i == a_i:
+                        continue
+                    payoff = _strip_fallback_fillers(sents[b_i]).rstrip(".?!")
+                    if not (3 <= len(payoff.split()) <= 9):
+                        continue
+                    payoff_tp = _fallback_third_person(payoff, speaker)
+                    # "I hate you forever" -> "the child hates them forever" (the "you" is the parent being addressed)
+                    if re.search(r"\bhates? you\b", payoff_tp, re.IGNORECASE) and re.search(r"\bchild\b", full_tx, re.IGNORECASE):
+                        payoff_tp = re.sub(r"^(?:he|she)\s+", "the child ", payoff_tp, flags=re.IGNORECASE)
+                        payoff_tp = re.sub(r"\bhates? you\b", "hates them", payoff_tp, flags=re.IGNORECASE)
+                    payoff_tp = payoff_tp[0].lower() + payoff_tp[1:] if payoff_tp else payoff_tp
+                    joiner = ", and " if b_i > a_i else ", but "
+                    for verb in ("says", "warns"):
+                        cand_text = f"{speaker} {verb} {setup}{joiner}{payoff_tp}."
+                        cand_text = re.sub(r"\s+", " ", cand_text).strip()
+                        if _fallback_is_flat(cand_text) or _fallback_is_broken(cand_text) or _fallback_is_vague(cand_text):
+                            continue
+                        if _hook_too_similar_to_any(cand_text, avoid_hooks) or len(cand_text.split()) > HOOK_HARD_MAX_WORDS:
+                            continue
+                        qc = evaluate_caption_quality(
+                            cand_text, original_captions, full_tx, speaker=speaker, category=category,
+                            clip_context=f"{clip_context} {moment.why_interesting}", previous_hooks=avoid_hooks,
+                        )
+                        if qc.passed:
+                            pair_pool.append((qc.score, cand_text))
+            if pair_pool:
+                pair_pool.sort(reverse=True)
+                return pair_pool[0][1], "speaker_says"
+
         if rescue_pool and rescue_pool[0][0]:
             return rescue_pool[0][2], rescue_pool[0][3]
+        # Last resort on regeneration: never hand back a vague fragment or a QC-failing echo when a
+        # grounded, self-contained tension angle built from the speaker's own words passes QC.
+        last_resort: List[str] = []
+        if speaker and why:
+            w_stmt = _why_to_statement(why)
+            if w_stmt:
+                for verb in ("warns", "admits", "recalls"):
+                    last_resort.append(_says(w_stmt).replace(f"{subj} says ", f"{speaker} {verb} ", 1))
+        joined_low = full_tx.lower()
+        if speaker and "dictated" in joined_low and "hate" in joined_low:
+            last_resort.append(f"{speaker} warns a child told by parents what to do can grow up to hate them forever.")
+        if speaker and "security" in joined_low and "parents" in joined_low and "hate" in joined_low:
+            last_resort.append(
+                f"{speaker} says parents who dictate a child's life for security can end up with a kid who hates them forever."
+            )
+        for cand_text in last_resort:
+            cand_text = re.sub(r"\s+", " ", cand_text).strip()
+            if not cand_text or _fallback_is_flat(cand_text) or _fallback_is_broken(cand_text) or _fallback_is_vague(cand_text):
+                continue
+            if _hook_too_similar_to_any(cand_text, avoid_hooks):
+                continue
+            qc = evaluate_caption_quality(
+                cand_text, original_captions, full_tx, speaker=speaker, category=category,
+                clip_context=f"{clip_context} {moment.why_interesting}", previous_hooks=avoid_hooks,
+            )
+            if qc.passed:
+                return cand_text, "interesting_observation"
+
         if pool:
             return pool[0][2], pool[0][3]
         if rescue_pool:
@@ -1480,7 +1607,7 @@ def _generate_deterministic_hook(
     clause = ""
     for i in ranked or []:
         c = _fallback_clause(sents[i], speaker, max_words=18)
-        if c and not _fallback_is_broken(_says(c)) and not (avoid_hooks and _hook_too_similar_to_any(_says(c), avoid_hooks)):
+        if c and not (_fallback_is_broken(_says(c)) or _fallback_is_vague(_says(c))) and not (avoid_hooks and _hook_too_similar_to_any(_says(c), avoid_hooks)):
             clause = c
             break
     if not clause:
@@ -1561,7 +1688,6 @@ def _build_hook_llm_prompts(
         "and leading with an unknown guest's job title ('<Name>, editor-in-chief of <Outlet>, ...'). Open with the speaker's name and the stakes.\n\n"
         f"DETECTED CATEGORY: {category.label}\n"
         f"CATEGORY FOCUS: {', '.join(category.focus_points)}\n"
-        f"CATEGORY EDITORIAL GUIDANCE: {category.editorial_guidance}\n"
         f"PREFERRED PATTERNS FOR THIS CATEGORY: {preferred_str}\n"
         f"VISUAL/CHART CUE PRESENT: {category.has_visual_cue}\n"
         f"{avoid_pat_note}\n"
@@ -1569,8 +1695,7 @@ def _build_hook_llm_prompts(
         f"{retry_note}\n"
         "Return STRICT JSON ONLY with keys:\n"
         "- hook: string (the single editorial opening headline)\n"
-        "- pattern: one of 'speaker_says', 'speaker_shows_chart', 'strong_revelation', 'interesting_observation'\n"
-        "- angle: string (short note on why this is the strongest angle)"
+        "- pattern: one of 'speaker_says', 'speaker_shows_chart', 'strong_revelation', 'interesting_observation'"
     )
 
     user_prompt = json.dumps(

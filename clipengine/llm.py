@@ -32,10 +32,29 @@ DEFAULT_GEMINI_MODELS: tuple[str, ...] = (
 _COOLDOWN_UNTIL: dict[str, float] = {}
 _TRANSIENT_BACKOFFS: tuple[float, ...] = (4.0, 10.0, 20.0)
 
+# Models that returned HTTP 429 at any point in this process. They are skipped for the rest of the
+# process once their cooldown ends too, so rotation never spends requests re-probing a model that
+# already rate-limited us (e.g. daily limits). Cleared by reset_cooldowns().
+_RATE_LIMITED: set[str] = set()
+_RATE_LOCK = __import__("threading").Lock()
+
+
+def _mark_rate_limited(key: str) -> None:
+    with _RATE_LOCK:
+        _RATE_LIMITED.add(key)
+
+
+def _skip_model(key: str, now: float) -> bool:
+    if _COOLDOWN_UNTIL.get(key, 0.0) > now:
+        return True
+    return key in _RATE_LIMITED
+
 
 def reset_cooldowns() -> None:
     """Clear in-process rate-limit cooldowns (useful for tests)."""
     _COOLDOWN_UNTIL.clear()
+    with _RATE_LOCK:
+        _RATE_LIMITED.clear()
 
 
 def _parse_retry_seconds(resp: requests.Response) -> float:
@@ -136,20 +155,8 @@ def _call_groq_single(
     assert resp is not None
     if resp.status_code == 429:
         cooldown = _parse_retry_seconds(resp)
-        is_daily = "per day" in (resp.text or "").lower() or "tpd" in (resp.text or "").lower()
-        if allow_short_wait and not is_daily and cooldown <= 65.0:
-            time.sleep(min(cooldown + 1.0, 65.0))
-            return _call_groq_single(
-                api_key,
-                model,
-                system_prompt,
-                user_prompt,
-                temperature,
-                timeout,
-                use_json_mode=use_json_mode,
-                allow_short_wait=False,
-            )
         _COOLDOWN_UNTIL[f"groq:{model}"] = time.monotonic() + cooldown
+        _mark_rate_limited(f"groq:{model}")
         return None, f"Groq HTTP 429 ({model}): {resp.text[:220]}", True
 
     if resp.status_code == 413:
@@ -230,6 +237,7 @@ def _call_gemini_single(
     assert resp is not None
     if resp.status_code == 429:
         _COOLDOWN_UNTIL[f"gemini:{model}"] = time.monotonic() + _parse_retry_seconds(resp)
+        _mark_rate_limited(f"gemini:{model}")
         return None, f"Gemini HTTP 429 ({model}): {resp.text[:220]}", True
 
     if resp.status_code in (400, 404) or resp.status_code >= 500:
@@ -264,7 +272,7 @@ def _run_provider_pass(
     if groq_key:
         groq_models = _ordered_models(model, "GROQ_LLM_MODEL", DEFAULT_GROQ_MODELS)
         for mdl in groq_models:
-            if _COOLDOWN_UNTIL.get(f"groq:{mdl}", 0.0) > now:
+            if _skip_model(f"groq:{mdl}", now):
                 continue
             parsed, err, should_fallback = _call_groq_single(
                 groq_key, mdl, system_prompt, user_prompt, temperature, timeout
@@ -279,7 +287,7 @@ def _run_provider_pass(
     if gemini_key:
         gemini_models = _ordered_models(None, "GEMINI_LLM_MODEL", DEFAULT_GEMINI_MODELS)
         for mdl in gemini_models:
-            if _COOLDOWN_UNTIL.get(f"gemini:{mdl}", 0.0) > now:
+            if _skip_model(f"gemini:{mdl}", now):
                 continue
             parsed, err, should_fallback = _call_gemini_single(
                 gemini_key, mdl, system_prompt, user_prompt, temperature, timeout
@@ -311,15 +319,6 @@ def call_llm_json(
     res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors)
     if res is not None:
         return res
-
-    # If a short cooldown is about to expire (<= 75s), wait for it and run one recovery pass
-    now = time.monotonic()
-    upcoming = [t - now for t in _COOLDOWN_UNTIL.values() if 0.0 < (t - now) <= 75.0]
-    if upcoming:
-        time.sleep(min(min(upcoming) + 1.0, 75.0))
-        res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors)
-        if res is not None:
-            return res
 
     summary = " | ".join(errors[-3:]) if errors else "All configured LLM providers are currently in rate-limit cooldown."
     raise RuntimeError(f"All LLM models failed or hit rate limits: {summary}")

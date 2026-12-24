@@ -1256,7 +1256,8 @@ def _build_llm_prompts(
             "why_interesting": moment.why_interesting,
             "verified_handles": list(verified_handles),
             "preselected_clean_verbatim_excerpts": list(excerpts),
-            "full_verbatim_transcript": moment.verbatim_transcript,
+            # Send the full transcript only when no excerpts were preselected (avoids paying for it twice).
+            **({} if excerpts else {"full_verbatim_transcript": moment.verbatim_transcript}),
         },
         ensure_ascii=False,
     )
