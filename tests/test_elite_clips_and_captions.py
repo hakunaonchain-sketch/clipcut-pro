@@ -296,12 +296,12 @@ class TestPillar3TelegramPairedDelivery(unittest.TestCase):
                     self.assertNotIn("Clip 1", cap_text)
                     self.assertNotIn("Score", cap_text)
                     self.assertNotIn("Moment #", cap_text)
-                    self.assertIn("“", cap_text)
-                    self.assertIn("”", cap_text)
-                    # Inline buttons remain attached
+                    self.assertIn("\n\n", cap_text)
+                    self.assertNotIn("HOOK:", cap_text)
+                    self.assertNotIn("SUB-HOOK:", cap_text)
+                    # EXACTLY ONE inline button attached (no Katsu, no Yonann, no Caption Pack)
                     btn_texts = [b["text"] for row in cap_msg["reply_markup"]["inline_keyboard"] for b in row]
-                    self.assertIn("🔄 Regenerate hook", btn_texts)
-                    self.assertIn("Caption Pack (6)", btn_texts)
+                    self.assertEqual(btn_texts, ["🔄 Regenerate caption"])
 
                     # 3. Tapping Regenerate hook replies to the same video message with a fresh pure copyable caption
                     ctrl.handle_callback({

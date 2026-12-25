@@ -135,20 +135,20 @@ class TestFiveCategoryContextAndFormat(unittest.TestCase):
             self.assertTrue(res.qc.passed, f"QC failed for {fx['expected_category']}: {res.qc.issues}")
             self.assertGreaterEqual(res.qc.score, 75)
 
-            # Exact output format check
-            expected_header = f"CLIP {clip_num} \u00b7 X CAPTION"
-            self.assertTrue(res.caption.startswith(expected_header + "\n\n"), res.caption)
+            # Pure Storyteller Hook + Sub-Hook output format check (zero labels/headers)
+            self.assertNotIn("CLIP ", res.caption)
+            self.assertNotIn("HOOK:", res.caption)
+            self.assertNotIn("SUB-HOOK:", res.caption)
             self.assertNotIn("#", res.caption)
             self.assertNotIn("Context:", res.caption)
             self.assertNotIn("Host:", res.caption)
             self.assertNotIn("Guest:", res.caption)
+            self.assertIn("\n\n", res.caption)
+            self.assertTrue(res.sub_hook)
 
-            # Exact programmatic verbatim preservation check
+            # Internal original_captions still preserves transcript verbatim
             ok, err = verify_exact_transcript_preservation(fx["tx"], res.original_captions)
             self.assertTrue(ok, err)
-            quotes_in_output = extract_quoted_strings(res.caption)
-            ok2, err2 = verify_exact_transcript_preservation(fx["tx"], quotes_in_output)
-            self.assertTrue(ok2, err2)
 
             # Visual chart cue triggers Pattern B on AI chart clip
             if fx["expected_category"] == "ai_tech":
@@ -244,7 +244,7 @@ class TestQualityControlAndAutoRetry(unittest.TestCase):
                 return {"hook": "This changes everything! You won't believe this!", "pattern": "strong_revelation"}
             if len(calls) == 2:
                 # Confirm QC feedback from attempt 1 was passed into attempt 2
-                self.assertIn("PREVIOUS HOOK REJECTED BY QUALITY CONTROL", sys_p)
+                self.assertIn("PREVIOUS DRAFT REJECTED BY QUALITY CONTROL", sys_p)
                 return {"hook": "chamath says anthropic did 999,000 hours of work.", "pattern": "speaker_says"}
             return {
                 "hook": "Chamath Palihapitiya shows a chart revealing how AI replicated an entire month of work by 5,300 Anthropic employees in just 3.8 hours.",
@@ -331,21 +331,19 @@ class TestHookRegenerationAndTelegramIntegration(unittest.TestCase):
                     },
                 )
 
-                # Keyboard includes Premium X + Regenerate hook AND preserves existing buttons
+                # Single-button keyboard (no Katsu, no Yonann, no Best X)
                 kb = telegram_flow.build_moment_keyboard(job.job_id, 0, active_style="premium_x")
                 btn_texts = [b["text"] for row in kb["inline_keyboard"] for b in row]
-                self.assertIn("* Premium X", btn_texts)
-                self.assertIn("\U0001f504 Regenerate hook", btn_texts)
-                self.assertIn("Best X", btn_texts)
-                self.assertIn("Yonan Style", btn_texts)
+                self.assertEqual(btn_texts, ["\U0001f504 Regenerate caption"])
 
-                # Callback: tap Premium X
+                # Callback: tap Premium X returns pure copyable Storyteller caption (zero CLIP header)
                 ctrl.handle_callback({
                     "id": "cb_premx",
                     "data": f"ce:premx:{job.job_id}:0",
                     "message": {"chat": {"id": 202}},
                 })
-                self.assertTrue(ftg.messages[-1][1].startswith("CLIP 1 \u00b7 X CAPTION\n\n"))
+                self.assertNotIn("CLIP 1", ftg.messages[-1][1])
+                self.assertIn("\n\n", ftg.messages[-1][1])
 
                 # Callback: tap Regenerate hook (offline deterministic)
                 with mock.patch.dict("os.environ", {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""}, clear=False):
@@ -355,7 +353,8 @@ class TestHookRegenerationAndTelegramIntegration(unittest.TestCase):
                         "message": {"chat": {"id": 202}},
                     })
                 regen_msg = ftg.messages[-1][1]
-                self.assertTrue(regen_msg.startswith("CLIP 1 \u00b7 X CAPTION\n\n"))
+                self.assertNotIn("CLIP 1", regen_msg)
+                self.assertIn("\n\n", regen_msg)
                 updated_job = ctrl.queue.get_job(job.job_id)
                 new_prem = updated_job.result["moments"][0]["premium_x"]
                 self.assertNotEqual(new_prem["hook"], prem.hook)

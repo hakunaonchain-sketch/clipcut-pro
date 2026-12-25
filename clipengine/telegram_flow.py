@@ -137,45 +137,15 @@ def _reconstruct_words(raw: List[dict]) -> List[WordToken]:
     ]
 
 
-def build_moment_keyboard(job_id: str, moment_idx: int, active_style: str = "best_x") -> dict:
-    rows = [
-        [
-            {"text": "Preview Clip", "callback_data": f"ce:prev:{job_id}:{moment_idx}"},
-            {"text": "Export 1080p Raw", "callback_data": f"ce:expraw:{job_id}:{moment_idx}"},
-            {"text": "Export + Subtitles", "callback_data": f"ce:expsub:{job_id}:{moment_idx}"},
-        ],
-        [
-            {"text": "Edit Subtitles", "callback_data": f"ce:edsub:{job_id}:{moment_idx}"},
-            {"text": "Remove Subtitles", "callback_data": f"ce:rmsub:{job_id}:{moment_idx}"},
-        ],
-        [
-            {"text": ("* " if active_style == "premium_x" else "") + "Premium X", "callback_data": f"ce:premx:{job_id}:{moment_idx}"},
-            {"text": "\U0001f504 Regenerate hook", "callback_data": f"ce:reghook:{job_id}:{moment_idx}"},
-        ],
-        [
-            {"text": ("* " if active_style == "best_x" else "") + "Best X", "callback_data": f"ce:pack:{job_id}:{moment_idx}:best_x"},
-            {"text": ("* " if active_style == "alt_x" else "") + "Alt X", "callback_data": f"ce:pack:{job_id}:{moment_idx}:alt_x"},
-            {"text": ("* " if active_style == "short_x" else "") + "Short X", "callback_data": f"ce:pack:{job_id}:{moment_idx}:short_x"},
-            {"text": "Caption Pack (6)", "callback_data": f"ce:pack:{job_id}:{moment_idx}:all"},
-        ],
-        [
-            {"text": ("* " if active_style == "yonann" else "") + "Yonan Style", "callback_data": f"ce:sty:{job_id}:{moment_idx}:yonann"},
-            {"text": ("* " if active_style == "katsuxbt" else "") + "Katsu Style", "callback_data": f"ce:sty:{job_id}:{moment_idx}:katsuxbt"},
-            {"text": ("* " if active_style == "hybrid" else "") + "Hybrid Style", "callback_data": f"ce:sty:{job_id}:{moment_idx}:hybrid"},
-        ],
-    ]
-    if active_style == "yonann":
-        rows.append([
-            {"text": "Hook 1", "callback_data": f"ce:hook:{job_id}:{moment_idx}:0"},
-            {"text": "Hook 2", "callback_data": f"ce:hook:{job_id}:{moment_idx}:1"},
-            {"text": "Hook 3", "callback_data": f"ce:hook:{job_id}:{moment_idx}:2"},
-        ])
-    rows.append([
-        {"text": "Edit Caption", "callback_data": f"ce:edcap:{job_id}:{moment_idx}"},
-        {"text": "TikTok & Shorts Copy", "callback_data": f"ce:short:{job_id}:{moment_idx}"},
-    ])
-    return {"inline_keyboard": rows}
-
+def build_moment_keyboard(job_id: str, moment_idx: int, active_style: str = "premium_x") -> dict:
+    """Single-button keyboard for delivered X captions (no Katsu/Yonann/Caption Pack buttons)."""
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "\U0001f504 Regenerate caption", "callback_data": f"ce:reghook:{job_id}:{moment_idx}"},
+            ]
+        ]
+    }
 
 def format_moment_card(
     job_id: str,
@@ -534,7 +504,7 @@ class ClipEngineTelegramController:
         else:
             for idx, entry in enumerate(moments_data):
                 m_obj = _reconstruct_moment(entry["moment"])
-                active_style = entry.get("active_style", "best_x")
+                active_style = entry.get("active_style", "premium_x")
                 active_cap = entry["captions"].get(active_style) or entry["captions"].get("best_x") or entry["captions"]["yonann"]
                 card = format_moment_card(job.job_id, idx, m_obj, active_cap, caption_pack=entry.get("caption_pack"))
                 kb = build_moment_keyboard(job.job_id, idx, active_style=active_style)
@@ -1127,7 +1097,7 @@ class ClipEngineTelegramController:
                 reply_to_message_id=vid_msg_id,
             )
         else:
-            self.tg.send_message(chat_id, prem_dict["caption"], reply_markup=kb)
+            self.tg.send_message(chat_id, extract_copyable_x_caption(entry), reply_markup=kb)
 
     def _send_caption_pack(self, chat_id: int, job_id: str, idx: int) -> None:
         job = self.queue.get_job(job_id)

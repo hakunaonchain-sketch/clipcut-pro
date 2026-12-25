@@ -137,8 +137,7 @@ class TestQCRetryLoop(unittest.TestCase):
             if len(calls) == 1:
                 return {"hook": WEAK_HOOKS[1][0], "pattern": "speaker_says"}
             if len(calls) == 2:
-                self.assertIn("PREVIOUS HOOK REJECTED BY QUALITY CONTROL", sys_p)
-                self.assertIn("Flat/passive", sys_p)
+                self.assertIn("PREVIOUS DRAFT REJECTED BY QUALITY CONTROL", sys_p)
                 return {"hook": "Sam Altman discusses the need for common limits on AI development.", "pattern": "speaker_says"}
             return {
                 "hook": "Sam Altman admits he wants AI to go as fast as possible, but says he needs to cap it to keep people in control.",
@@ -162,9 +161,9 @@ class TestQCRetryLoop(unittest.TestCase):
             return {"hook": "x", "pattern": "speaker_says"}
 
         generate_premium_x_caption(m, llm_fn=fake_llm, max_retries=1)
-        self.assertIn("TENSION-FIRST X HOOK MECHANICS", seen[0])
-        self.assertIn("regretful conclusion", seen[0])
-        self.assertIn("editor-in-chief", seen[0])
+        self.assertIn("emotional Twitter storyteller", seen[0])
+        self.assertIn("STOP-SCROLLING HOOK", seen[0])
+        self.assertIn("SUB-HOOK", seen[0])
 
     def test_all_flat_llm_attempts_fall_back_to_non_flat_deterministic_hook(self):
         for key, tx, speaker, why in REAL_CLIPS:
@@ -187,7 +186,7 @@ class TestDeterministicFallbackHooks(unittest.TestCase):
             m = _moment(tx, speaker, why)
             res = generate_premium_x_caption(m, use_llm=False)
             self.assertTrue(res.qc.passed, f"{key}: {res.hook!r} {res.qc.issues}")
-            self.assertTrue(res.qc.checks["tension_first"], res.hook)
+            self.assertTrue(res.qc.checks["has_stop_scrolling_hook"], res.hook)
             self.assertFalse(_is_flat(res.hook), res.hook)
             self.assertNotIn("agrees", res.hook.lower())
             self.assertLessEqual(len(res.hook.split()), 30, res.hook)
@@ -217,10 +216,11 @@ class TestVerbatimPreservationUnderUpgrade(unittest.TestCase):
         for key, tx, speaker, why in REAL_CLIPS:
             m = _moment(tx, speaker, why)
             res = generate_premium_x_caption(m, use_llm=False)
-            body = res.caption.split(res.hook, 1)[1]
-            quoted = "".join(ch for ch in body if ch not in "\u201c\u201d")
-            self.assertEqual(" ".join(quoted.split()), " ".join(tx.split()), key)
-            self.assertTrue(res.caption.startswith("CLIP 1 \u00b7 X CAPTION"))
+            self.assertTrue(res.sub_hook, key)
+            self.assertIn("\n\n", res.post_body, key)
+            self.assertNotIn("CLIP 1", res.caption, key)
+            ok, err = verify_exact_transcript_preservation(tx, res.original_captions)
+            self.assertTrue(ok, err)
 
 
 def _transcript(lines):

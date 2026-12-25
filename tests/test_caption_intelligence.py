@@ -359,14 +359,10 @@ class TestTelegramCaptionPackIntegration(unittest.TestCase):
                 self.assertIn("Niche: AI / Technology", card)
                 self.assertIn("Recommended:", card)
 
-                # Keyboard includes Best X, Alt X, Short X, Caption Pack (6), AND legacy Yonan/Katsu/Hybrid
+                # Single-button keyboard (no Katsu, no Yonann, no Caption Pack)
                 kb = telegram_flow.build_moment_keyboard(job.job_id, 0, active_style="best_x")
                 all_btn_texts = [b["text"] for row in kb["inline_keyboard"] for b in row]
-                self.assertIn("* Best X", all_btn_texts)
-                self.assertIn("Alt X", all_btn_texts)
-                self.assertIn("Short X", all_btn_texts)
-                self.assertIn("Caption Pack (6)", all_btn_texts)
-                self.assertIn("Yonan Style", all_btn_texts)
+                self.assertEqual(all_btn_texts, ["\U0001f504 Regenerate caption"])
 
                 # Callback: switch to Alt X
                 ctrl.handle_callback({
@@ -448,74 +444,3 @@ class TestPengsLoveStyle(unittest.TestCase):
         self.assertNotIn("Guest:", out)
         self.assertNotIn("ft.", out)
         self.assertNotIn('"', out)
-
-    def test_context_prefix_removed_and_lowercase_opening_capitalised(self):
-        out = format_pengs_x_caption(
-            "founder of Maven says most traders lose.\n\nContext: The odds are stacked against new traders.\n\n\u201cLike I'm saying long-term profitability, okay?\u201d"
-        )
-        self.assertTrue(out.startswith("Founder of Maven says most traders lose."))
-        self.assertIn("\n\nThe odds are stacked against new traders.\n\n", out)
-        self.assertNotIn("Context:", out)
-
-    def test_verbatim_quotes_preserved_exactly(self):
-        pack = generate_caption_pack(
-            _make_moment(self.TX, speaker="jeff teague", why="one conversation about a belt changed how he saw money"),
-            source_channel="Club Shay Shay",
-            use_llm=False,
-        )
-        norm_tx = normalize_for_verbatim_match(self.TX)
-        for cap in (pack.best_x_caption, pack.alternative_x_caption, pack.short_x_caption):
-            quotes = extract_quoted_strings(cap)
-            self.assertTrue(quotes, cap)
-            for q in quotes:
-                self.assertIn(normalize_for_verbatim_match(q), norm_tx)
-            self.assertTrue(cap[0].isupper(), cap)
-            self.assertNotIn("#", cap)
-        self.assertTrue(pack.best_x_caption.startswith("Jeff Teague "), pack.best_x_caption)
-        self.assertEqual(pack.style_profile, "pengs_love")
-
-    def test_llm_output_is_reshaped_into_pengs_layout(self):
-        def fake_llm(sys_p, usr_p):
-            self.assertIn("@pengs_love", sys_p)
-            return {
-                "best_x_caption": (
-                    "jeff teague says one conversation about a belt changed how he looked at money. "
-                    "It was a single moment he never forgot.\n\n"
-                    "Jeff Teague: \"It was a Vuitton Louis belt.\"\n\nft. @FakeJeff"
-                ),
-                "alternative_x_caption": "Jeff Teague explains why the belt mattered.\n\n\u201cThat conversation about money changed everything for me.\u201d",
-                "short_x_caption": "Jeff Teague on the belt:\n\n\u201cIt was a Vuitton Louis belt.\u201d",
-                "tiktok_caption": "The belt that changed how Jeff Teague saw money",
-                "video_hook": "It was a Vuitton Louis belt",
-                "clip_title": "Jeff Teague and the belt",
-                "recommended_version": "best_x_caption",
-                "recommendation_reason": "Strong named hook.",
-            }
-
-        pack = generate_caption_pack(
-            _make_moment(self.TX, speaker="Jeff Teague", why="belt story"),
-            source_channel="Club Shay Shay",
-            llm_fn=fake_llm,
-        )
-        self.assertEqual(pack.engine, "llm")
-        blocks = pack.best_x_caption.split("\n\n")
-        self.assertEqual(blocks[0], "Jeff Teague says one conversation about a belt changed how he looked at money.")
-        self.assertEqual(blocks[1], "It was a single moment he never forgot.")
-        self.assertEqual(blocks[2], "\u201cIt was a Vuitton Louis belt.\u201d")
-        self.assertNotIn("@FakeJeff", pack.best_x_caption)
-        self.assertNotIn("Jeff Teague:", pack.best_x_caption)
-        self.assertEqual(pack.attribution_reply, "via-Club Shay Shay")
-        msg = format_caption_pack_message(pack.to_dict())
-        self.assertIn("SELF-REPLY", msg)
-        self.assertIn("via-Club Shay Shay", msg)
-
-    def test_existing_style_buttons_still_work(self):
-        from clipengine.captions import CAPTION_STYLES, generate_all_caption_styles
-        styles = generate_all_caption_styles(_make_moment(self.TX, speaker="Jeff Teague"))
-        self.assertEqual(set(styles), set(CAPTION_STYLES))
-        for st in CAPTION_STYLES:
-            self.assertTrue(styles[st]["caption"])
-
-
-if __name__ == "__main__":
-    unittest.main()

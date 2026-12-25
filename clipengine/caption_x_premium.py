@@ -387,6 +387,8 @@ class PremiumXCaption:
     engine: str = "deterministic"
     previous_hooks: List[str] = field(default_factory=list)
     attribution_reply: str = ""
+    sub_hook: List[str] = field(default_factory=list)
+    viral_angle: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -404,6 +406,8 @@ class PremiumXCaption:
             "engine": self.engine,
             "previous_hooks": list(self.previous_hooks),
             "attribution_reply": self.attribution_reply,
+            "sub_hook": list(self.sub_hook),
+            "viral_angle": self.viral_angle,
         }
 
     def to_caption_entry(self) -> Dict[str, Any]:
@@ -421,6 +425,8 @@ class PremiumXCaption:
             "qc_score": self.qc.score,
             "engine": self.engine,
             "attribution_reply": self.attribution_reply,
+            "sub_hook": list(self.sub_hook),
+            "viral_angle": self.viral_angle,
         }
 
 
@@ -670,39 +676,92 @@ def verify_exact_transcript_preservation(
     return True, ""
 
 
+BANNED_STORYTELLER_REPORTEDLY_RE = re.compile(
+    r"\b(?:reportedly|allegedly|rumored\s+to|rumoured\s+to|according\s+to\s+reports)\b",
+    re.IGNORECASE,
+)
+
+BANNED_STORYTELLER_CTA_RE = re.compile(
+    r"(?:\b(?:what\s+do\s+you\s+think|drop\s+a\s+comment|comment\s+below|let\s+me\s+know|"
+    r"follow\s+for\s+more|watch\s+till\s+the\s+end|watch\s+until\s+the\s+end|"
+    r"agree\s+or\s+disagree|share\s+this|retweet\s+if|subscribe\s+for|what'?s\s+your\s+take|"
+    r"do\s+you\s+agree|would\s+you\s+do\s+this)\b|\bthoughts\s*\?)",
+    re.IGNORECASE,
+)
+
+BANNED_STORYTELLER_LABELS_RE = re.compile(
+    r"(?im)^\s*(?:stop[- ]scrolling\s+)?(?:hook|sub[- ]?hook|clip\s*\d+|score|x\s+caption)\s*[:\u00b7\u2014-]",
+)
+
+BANNED_STORYTELLER_AI_HYPE_RE = re.compile(
+    r"\b(?:this\s+changes\s+everything|you\s+won'?t\s+believe|the\s+future\s+is\s+here|"
+    r"mind[- ]blowing|game[- ]changer|let\s+that\s+sink\s+in|here'?s\s+why|"
+    r"wait\s+until\s+the\s+end|must\s+watch|unreal|insane\s+clip)\b",
+    re.IGNORECASE,
+)
+
+BANNED_STORYTELLER_NEWS_RE = re.compile(
+    r"\b(?:explains\s+why|breaks\s+down|discusses\s+how|shares\s+(?:his|her|their)\s+thoughts|"
+    r"talks\s+about\s+how|in\s+a\s+recent\s+interview|during\s+a\s+recent\s+podcast|"
+    r"in\s+a\s+new\s+interview|opened\s+up\s+in\s+an\s+interview)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_storyteller_label(text: str) -> str:
+    s = (text or "").strip()
+    s = re.sub(
+        r"(?i)^(?:stop[- ]scrolling\s+)?(?:hook|sub[- ]?hook)\s*[:\u00b7\u2014-]\s*",
+        "",
+        s,
+    ).strip()
+    s = strip_emojis_and_hashtags(s, allow_hashtags=0).strip()
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def format_storyteller_x_caption(
+    hook: str,
+    sub_hook: Sequence[str],
+) -> str:
+    """Format pure, ready-to-paste Emotional Twitter Storyteller X post:
+
+    [Stop-Scrolling Hook]
+
+    [Conversational Storytelling Sub-Hook paragraph 1]
+
+    [Conversational Storytelling Sub-Hook paragraph 2]
+
+    Zero labels ('HOOK:', 'SUB-HOOK:', 'CLIP 1', 'Score'), zero hashtags/emojis.
+    """
+    clean_hook = _strip_storyteller_label(hook).strip('"\'\u201c\u201d ')
+    blocks: List[str] = []
+    if clean_hook:
+        blocks.append(clean_hook)
+    for para in sub_hook or []:
+        p = _strip_storyteller_label(para)
+        if not p:
+            continue
+        if p[-1] not in ".?!\u201d\"'":
+            p = p + "."
+        blocks.append(p)
+    return "\n\n".join(blocks).strip()
+
+
 def format_premium_x_caption(
     hook: str,
     original_captions: Sequence[str],
     *,
     clip_number: int = 1,
+    sub_hook: Optional[Sequence[str]] = None,
 ) -> Tuple[str, str]:
-    """Format the exact required output:
+    """Format the ready-to-paste X storyteller caption.
 
-    CLIP <N> · X CAPTION
-
-    [Strong natural opening hook]
-
-    “Original spoken caption one.”
-
-    “Original spoken caption two.”
-
-    Returns (formatted_with_header, post_body_without_header).
+    Returns (post_body, post_body) with zero headers or labels so copying either field
+    pastes cleanly onto X.
     """
-    clean_hook = re.sub(r"\s+", " ", (hook or "").strip())
-    quote_blocks: List[str] = []
-    for seg in original_captions:
-        s = _clean_segment_surface(seg)
-        if not s:
-            continue
-        # Only add terminal period for readability if segment has no terminal punctuation
-        if s[-1] not in ".?!":
-            s = s + "."
-        quote_blocks.append(f"\u201c{s}\u201d")
-
-    post_body = "\n\n".join([clean_hook, *quote_blocks]).strip()
-    header = f"CLIP {max(1, int(clip_number))} \u00b7 X CAPTION"
-    formatted = f"{header}\n\n{post_body}"
-    return formatted, post_body
+    body_paras = list(sub_hook) if sub_hook is not None else list(original_captions)
+    post_body = format_storyteller_x_caption(hook, body_paras)
+    return post_body, post_body
 
 
 # ---------------------------------------------------------------------------
@@ -932,9 +991,8 @@ def evaluate_caption_quality(
     # 7. Ready-to-publish format check
     formatted, _ = format_premium_x_caption(h, original_captions, clip_number=clip_number)
     ready_ok = (
-        formatted.startswith(f"CLIP {max(1, int(clip_number))} \u00b7 X CAPTION\n\n")
-        and "\u201c" in formatted
-        and "\u201d" in formatted
+        bool(formatted.strip())
+        and "\n\n" in formatted
         and not HASHTAG_RE.search(formatted)
         and not EMOJI_RE.search(formatted)
     )
@@ -1733,6 +1791,409 @@ def _generate_deterministic_hook(
     return fallback_hook[0].upper() + fallback_hook[1:], "speaker_says"
 
 
+STORYTELLER_SYSTEM_BRIEF = """Act as an emotional Twitter storyteller who specialises in Hollywood stories, celebrity moments, podcast clips, interviews and movie-related content.
+
+Your job is to turn the information I provide into compelling, stop-scrolling hooks and storytelling sub-hooks that make people want to watch the clip.
+
+1. STOP-SCROLLING HOOK
+
+The hook must:
+
+* Start with a recognisable celebrity's name whenever possible.
+* Immediately introduce the most surprising, shocking, funny or controversial part of the story.
+* Create curiosity and make people want to watch the video.
+* Focus on the most interesting angle, not necessarily the chronological beginning of the story.
+* Be punchy, short, conversational and attention-grabbing.
+* Highlight an unexpected revelation, conflict, irony or unbelievable situation.
+* Never sound like a news headline or documentary narration.
+
+The goal is to make someone stop scrolling immediately.
+
+2. SUB-HOOK
+
+The sub-hook must:
+
+* Tell the story naturally, as if I'm personally explaining it to my audience.
+* Use a conversational storytelling style.
+* Explain the context behind the hook without repeating it.
+* Build on the interesting details, conflicts and unexpected moments in the story.
+* Keep the paragraphs short and the writing clean.
+* Preserve the original meaning, facts and punchlines.
+* Avoid unnecessary explanations or filler.
+
+The sub-hook should feel like I'm telling my audience an unbelievable story, not reading a report.
+
+3. MY WRITING STYLE
+
+* Emotional, engaging and conversational.
+* Short, punchy sentences.
+* Natural storytelling with a strong sense of progression.
+* Interesting angles over generic summaries.
+* Humour, irony, shock and unexpected revelations where appropriate.
+* Beautiful but concise writing.
+* No unnecessary CTAs or generic questions.
+* Don't overcomplicate simple stories.
+
+4. IMPORTANT RULES
+
+* Don't invent details or exaggerate what happened.
+* Don't use "reportedly" when the information has already been fact-checked.
+* Identify the strongest viral angle before writing.
+* Don't force a sub-hook if I only request a hook.
+* Don't force a hook if I only request a sub-hook.
+* Give me the strongest version rather than several generic alternatives unless I ask for options.
+
+Remember: I'm not trying to teach history or report celebrity news. I'm telling my audience an unbelievable story about someone they recognise.
+
+The hook gets their attention. The sub-hook makes them stay."""
+
+
+def evaluate_storyteller_caption_quality(
+    hook: str,
+    sub_hook: Sequence[str],
+    full_transcript: str,
+    *,
+    speaker: str = "",
+    clip_context: str = "",
+    previous_hooks: Sequence[str] = (),
+) -> CaptionQCResult:
+    """Quality-control check for Hakuna's Emotional Twitter Storyteller Hook + Sub-Hook."""
+    issues: List[str] = []
+    checks: Dict[str, bool] = {}
+
+    h = _strip_storyteller_label(hook)
+    paras = [_strip_storyteller_label(p) for p in (sub_hook or []) if _strip_storyteller_label(p)]
+    full_post = format_storyteller_x_caption(h, paras)
+    raw_combined = (hook or "") + "\n\n" + "\n\n".join(sub_hook or [])
+
+    # 1. Stop-scrolling hook check
+    h_words = h.split()
+    hook_ok = bool(h) and 5 <= len(h_words) <= 38
+    if not h:
+        issues.append("Stop-scrolling hook is empty.")
+    elif len(h_words) < 5:
+        issues.append(f"Hook is too short ({len(h_words)} words).")
+    elif len(h_words) > 38:
+        issues.append(f"Hook is too long ({len(h_words)} words). Keep it punchy and conversational.")
+    if h and (h[0].islower() or h.startswith("@")):
+        hook_ok = False
+        issues.append("Hook must open cleanly with a capitalized word or speaker name (never lowercase or @handle).")
+    if h and (BANNED_STORYTELLER_NEWS_RE.search(h) or BANNED_STORYTELLER_AI_HYPE_RE.search(h) or BLAND_HOOK_RE.search(h) or JOB_TITLE_LEAD_RE.match(h) or any((re.search(p[0], h, re.IGNORECASE) if isinstance(p[0], str) else p[0].search(h)) for p in FLAT_SUMMARY_HOOK_PATTERNS)):
+        hook_ok = False
+        issues.append("Hook sounds like a news headline, lecture, or generic AI summary instead of an emotional storyteller.")
+    checks["has_stop_scrolling_hook"] = hook_ok
+
+    # 2. Distinct conversational sub-hook check
+    sub_text = " ".join(paras)
+    sub_words = sub_text.split()
+    sub_ok = bool(paras) and 1 <= len(paras) <= 4 and len(sub_words) >= 12
+    if not paras or len(sub_words) < 12:
+        issues.append("Sub-hook is missing or too thin to tell the story behind the hook.")
+    if any(len(p.split()) > 65 for p in paras):
+        sub_ok = False
+        issues.append("Keep sub-hook paragraphs short and clean (under ~60 words each).")
+    # Ensure sub-hook does not repeat the hook
+    h_set = _content_word_set(h)
+    for p in paras:
+        p_set = _content_word_set(p)
+        if h_set and p_set:
+            ov = len(h_set & p_set) / float(min(len(h_set), len(p_set)))
+            if ov >= 0.78:
+                sub_ok = False
+                issues.append("Sub-hook repeats the hook instead of explaining the context behind it.")
+                break
+    if sub_text and BANNED_STORYTELLER_NEWS_RE.search(sub_text):
+        sub_ok = False
+        issues.append("Sub-hook uses news/documentary phrasing instead of conversational storytelling.")
+    checks["has_distinct_sub_hook"] = sub_ok
+
+    # 3. No labels, hashtags, emojis, or boilerplate
+    labels_ok = not bool(BANNED_STORYTELLER_LABELS_RE.search(raw_combined))
+    if "#" in full_post:
+        labels_ok = False
+        issues.append("Remove hashtags from the X caption.")
+    if not labels_ok and not any("hashtag" in i.lower() for i in issues):
+        issues.append("Remove explicit labels like 'HOOK:', 'SUB-HOOK:', 'Clip 1', or 'Score'.")
+    checks["no_labels_or_boilerplate"] = labels_ok
+
+    # 4. No 'reportedly' / 'allegedly'
+    reportedly_ok = not bool(BANNED_STORYTELLER_REPORTEDLY_RE.search(full_post))
+    if not reportedly_ok:
+        issues.append("Never use 'reportedly' or 'allegedly' when the clip facts are right in front of you.")
+    checks["no_reportedly"] = reportedly_ok
+
+    # 5. No generic CTAs or engagement-bait questions
+    cta_ok = not bool(BANNED_STORYTELLER_CTA_RE.search(full_post))
+    if not cta_ok:
+        issues.append("Remove generic CTAs or engagement-bait questions (e.g. 'What do you think?').")
+    checks["no_generic_cta"] = cta_ok
+
+    # 6. No hedge-word weakening when speaker is definitive
+    hedge_ok = True
+    post_hedges = [w.lower() for w in HEDGE_WORD_RE.findall(h)]
+    if post_hedges and DEFINITIVE_SPEAKER_RE.search(full_transcript):
+        tx_lower = full_transcript.lower()
+        bad_hedges: List[str] = []
+        for hw in dict.fromkeys(post_hedges):
+            m_hw = re.search(rf"\b{re.escape(hw)}\s+([a-z]+)\b", h, re.IGNORECASE)
+            softened = bool(m_hw and re.search(rf"\b(?:would|will)\s+{re.escape(m_hw.group(1).lower())}\b", tx_lower))
+            if (not re.search(rf"\b{re.escape(hw)}\b", tx_lower)) or softened:
+                bad_hedges.append(hw)
+        if bad_hedges:
+            hedge_ok = False
+            issues.append(f"Do not soften definitive speaker claims with hedge word(s): {', '.join(bad_hedges)}.")
+    checks["no_hedge_weakening"] = hedge_ok
+
+    # 7. Groundedness — no invented numbers/dollar amounts
+    grounded_ok = True
+    source_nums = set(_extract_numeric_signatures(full_transcript + " " + clip_context))
+    post_nums = _extract_numeric_signatures(full_post)
+    invented_nums = [n for n in post_nums if n not in source_nums and n not in {"1", "2", "3", "10"}]
+    if invented_nums:
+        grounded_ok = False
+        issues.append(f"Invented number(s) not present in transcript: {', '.join(invented_nums)}.")
+    checks["grounded_in_transcript"] = grounded_ok
+
+    # 8. Distinct from previous hooks on regeneration
+    distinct_ok = True
+    if previous_hooks and _hook_too_similar_to_any(h, previous_hooks):
+        distinct_ok = False
+        issues.append("Hook is too similar to a previous version; pick a fresh viral angle.")
+    checks["distinct_from_previous"] = distinct_ok
+
+    weights = {
+        "has_stop_scrolling_hook": 22,
+        "has_distinct_sub_hook": 22,
+        "no_labels_or_boilerplate": 12,
+        "no_reportedly": 10,
+        "no_generic_cta": 10,
+        "no_hedge_weakening": 8,
+        "grounded_in_transcript": 10,
+        "distinct_from_previous": 6,
+    }
+    score = sum(w for k, w in weights.items() if checks.get(k))
+    critical = (
+        "has_stop_scrolling_hook",
+        "has_distinct_sub_hook",
+        "no_labels_or_boilerplate",
+        "no_reportedly",
+        "no_generic_cta",
+        "grounded_in_transcript",
+        "distinct_from_previous",
+    )
+    passed = score >= 80 and all(checks.get(k, False) for k in critical)
+    return CaptionQCResult(passed=passed, score=score, checks=checks, issues=issues)
+
+
+def _storyteller_clean_sentence(sentence: str) -> str:
+    s = re.sub(r"\s+", " ", (sentence or "").strip())
+    s = re.sub(
+        r"^(?:yeah|yes|so|well|and|but|like|you know|i mean|look|listen|right|okay|ok|um|uh|"
+        r"as far as i understand it|for all intents and purposes|basically|actually|honestly)"
+        r"(?:,\s*|\s+)",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    ).strip()
+    if s and s[0].islower():
+        s = s[0].upper() + s[1:]
+    if s and s[-1] not in ".?!":
+        s = s + "."
+    return s
+
+
+def _split_storyteller_sentences(text: str) -> List[str]:
+    """Split transcript into sentences without breaking on abbreviations like U.S., Mr., Dr., Inc."""
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    if not s:
+        return []
+    # Temporarily protect common abbreviations
+    protected = re.sub(
+        r"\b(U\.S|U\.K|U\.N|Mr|Mrs|Ms|Dr|St|Jr|Sr|Inc|Ltd|vs|Prof)\.",
+        lambda m: m.group(1).replace(".", "\x00") + "\x00",
+        s,
+    )
+    parts = [p.replace("\x00", ".").strip() for p in re.split(r"(?<=[.?!])\s+", protected) if p.strip()]
+    # Merge tiny trailing fragments (< 4 words) with preceding sentence when sensible
+    merged: List[str] = []
+    for p in parts:
+        if merged and len(p.split()) <= 3 and not p.endswith("?"):
+            merged[-1] = f"{merged[-1]} {p}"
+        else:
+            merged.append(p)
+    return [m for m in merged if len(m.split()) >= 3]
+
+
+def _storyteller_narrate_sentence(sentence: str, speaker: str = "", *, first_in_story: bool = False) -> str:
+    """Turn a spoken transcript sentence into natural conversational storyteller prose without inventing facts."""
+    s = _storyteller_clean_sentence(sentence)
+    if not s:
+        return ""
+    s = BANNED_STORYTELLER_REPORTEDLY_RE.sub("", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    # Keep short vivid spoken punchlines/exclamations as punchy direct quotes
+    if re.search(r"\b(?:please,?\s+god|not again|bail them out)\b", s, re.IGNORECASE) and len(s.split()) <= 16:
+        return f'"{s}"'
+    # For first-person stories, preserve natural conversational flow without clunky repeated surnames:
+    # if the sentence has multiple first-person pronouns, keep it as a vivid direct quote or light framing.
+    fp_count = len(re.findall(r"\b(?:I|I'm|I've|I'd|I'll|my|me|myself)\b", s))
+    sp = (speaker or "").strip()
+    if sp and fp_count >= 1:
+        if fp_count >= 3 or re.search(r"\b(?:were like,|was like,)\b", s, re.IGNORECASE):
+            # Clean vivid direct voice — natural, emotional, zero robotic pronoun replacement
+            return f'"{s}"'
+        short_name = sp.split()[-1] if len(sp.split()) >= 2 else sp
+        t = s
+        # Replace only the first subject 'I' with short_name
+        t = re.sub(r"\bI\s+am\b", f"{short_name} is", t, count=1)
+        t = re.sub(r"\bI'm\b", f"{short_name} is", t, count=1)
+        t = re.sub(r"\bI've\b", f"{short_name} has", t, count=1)
+        t = re.sub(r"\bI'd\b", f"{short_name} would", t, count=1)
+        t = re.sub(r"\bI'll\b", f"{short_name} will", t, count=1)
+        t = re.sub(r"\bI\s+remember\b", f"{short_name} remembers", t, count=1)
+        t = re.sub(r"\bI\s+think\b", f"{short_name} believes", t, count=1)
+        t = re.sub(r"\bI\s+didn't\b", f"{short_name} didn't", t, count=1)
+        t = re.sub(r"\bI\s+just\b", f"{short_name} just", t, count=1)
+        t = re.sub(r"\bI\s+much\s+more\s+care\b", f"{short_name} cares far more", t, count=1)
+        t = re.sub(r"\bMy\b", f"{short_name}'s", t, count=1)
+        t = re.sub(r"\bmy\b", f"{short_name}'s", t, count=1)
+        t = re.sub(r"\bfor me\b", f"for {short_name}", t, count=1)
+        t = re.sub(r"\bto me\b", f"to {short_name}", t, count=1)
+        t = re.sub(r"\bmyself\b", short_name, t, count=1)
+        if re.search(r"\b(?:I|my)\b", t):
+            return f'"{s}"'
+        s = re.sub(r"\s{2,}", " ", t).strip()
+    return s
+
+
+def _generate_deterministic_storyteller(
+    moment: Moment,
+    original_captions: Sequence[str],
+    category: CategoryDetection,
+    *,
+    speaker: str = "",
+    clip_context: str = "",
+    avoid_patterns: Sequence[str] = (),
+    avoid_hooks: Sequence[str] = (),
+) -> Tuple[str, List[str], str, str]:
+    """Deterministic Emotional Twitter Storyteller fallback (Hook + 2-3 short Sub-Hook paragraphs).
+
+    Used ONLY when all LLM providers fail or hit rate limits. Preserves exact facts,
+    never invents details, never uses 'reportedly', never adds CTAs, and passes QC
+    across 1st, 2nd, and 3rd regenerations.
+    """
+    hook, pattern = _generate_deterministic_hook(
+        moment,
+        original_captions,
+        category,
+        speaker=speaker,
+        clip_context=clip_context,
+        avoid_patterns=avoid_patterns,
+        avoid_hooks=avoid_hooks,
+    )
+    hook = _strip_storyteller_label(hook)
+    hook = BANNED_STORYTELLER_REPORTEDLY_RE.sub("", hook)
+    # Fix missing subject after '<Speaker> says <past-tense-verb>' (e.g. 'Matt McCusker says tanked his...')
+    def _fix_subj(m):
+        verb_intro, past_v = m.group(1), m.group(2)
+        tail = hook[m.end():]
+        if re.search(r"\bhis\b", tail, re.IGNORECASE):
+            pron = "he"
+        elif re.search(r"\bher\b", tail, re.IGNORECASE):
+            pron = "she"
+        else:
+            pron = "they"
+        return f"{verb_intro} {pron} {past_v}"
+    hook = re.sub(
+        r"\b(says|admits|recalls|reveals)\s+(tanked|ruined|lost|quit|walked|put|posted|built|fired|made|spent|got)\b",
+        _fix_subj,
+        hook,
+        count=1,
+    )
+    hook = re.sub(r"\s{2,}", " ", hook).strip()
+
+    full_tx = re.sub(r"\s+", " ", (moment.verbatim_transcript or "").strip())
+    raw_sents = _split_storyteller_sentences(full_tx)
+    if not raw_sents:
+        raw_sents = [s.strip() for s in original_captions if s.strip()]
+
+    hook_set = _content_word_set(hook)
+
+    def _overlaps_hook(text: str, thresh: float = 0.65) -> bool:
+        t_set = _content_word_set(text)
+        if not hook_set or not t_set:
+            return False
+        return (len(hook_set & t_set) / float(min(len(hook_set), len(t_set)))) >= thresh
+
+    remaining: List[str] = []
+    for i_s, sent in enumerate(raw_sents):
+        if _overlaps_hook(sent, 0.50 if i_s == 0 else 0.62):
+            continue
+        narr = _storyteller_narrate_sentence(sent, speaker=speaker, first_in_story=not remaining)
+        if narr and len(narr.split()) >= 4 and not _overlaps_hook(narr, 0.68):
+            remaining.append(narr)
+
+    # If filtering removed everything (very short clip), keep sentences that aren't identical to hook
+    if not remaining:
+        for sent in raw_sents:
+            narr = _storyteller_narrate_sentence(sent, speaker=speaker, first_in_story=not remaining)
+            if narr and not _overlaps_hook(narr, 0.77):
+                remaining.append(narr)
+
+    # Group into 2-3 short, punchy storytelling paragraphs (1-2 sentences each)
+    sub_paras: List[str] = []
+    idx = 0
+    while idx < len(remaining) and len(sub_paras) < 3:
+        first = remaining[idx]
+        idx += 1
+        if (
+            idx < len(remaining)
+            and len(sub_paras) < 2
+            and (len(first.split()) + len(remaining[idx].split())) <= 40
+            and (len(remaining) - idx) >= 2
+        ):
+            para = f"{first} {remaining[idx]}"
+            idx += 1
+        else:
+            para = first
+        if not _overlaps_hook(para, 0.75):
+            sub_paras.append(para)
+
+    # Include closing punchline if left over
+    if remaining and idx < len(remaining):
+        last_sent = remaining[-1]
+        if last_sent not in " ".join(sub_paras) and not _overlaps_hook(last_sent, 0.75):
+            if len(sub_paras) < 3:
+                sub_paras.append(last_sent)
+            elif len((sub_paras[-1] + " " + last_sent).split()) <= 50:
+                sub_paras[-1] = f"{sub_paras[-1]} {last_sent}"
+
+    if len(" ".join(sub_paras).split()) < 12:
+        fallback_line = " ".join(s for s in raw_sents if not _overlaps_hook(s, 0.76)) or full_tx
+        extra = _storyteller_narrate_sentence(fallback_line[:220], speaker=speaker)
+        if extra and extra not in sub_paras:
+            sub_paras.append(extra)
+
+    # If regenerating multiple times on a very short clip and hook overlaps prior hooks,
+    # reframe around the closing punchline or contrast beat from the transcript (zero invented facts).
+    if avoid_hooks and _hook_too_similar_to_any(hook, avoid_hooks) and raw_sents:
+        sp_lbl = speaker or "The speaker"
+        alt_cands = []
+        for s_alt in reversed(raw_sents):
+            cleaned_alt = _storyteller_clean_sentence(s_alt).rstrip(".?!")
+            if len(cleaned_alt.split()) < 4:
+                continue
+            alt_cands.append(f"{sp_lbl} didn't hold back: {cleaned_alt}.")
+            alt_cands.append(f"{sp_lbl} learned this the hard way: {cleaned_alt}.")
+        for ac in alt_cands:
+            if not _hook_too_similar_to_any(ac, avoid_hooks):
+                hook = ac
+                break
+
+    viral_angle = f"{speaker or 'Speaker'}: {hook[:80]}"
+    return hook, sub_paras[:3], pattern, viral_angle
+
+
 def _build_hook_llm_prompts(
     *,
     speaker: str,
@@ -1746,70 +2207,36 @@ def _build_hook_llm_prompts(
     previous_attempt: str = "",
     qc_feedback: Sequence[str] = (),
 ) -> Tuple[str, str]:
-    """Build prompts asking the LLM ONLY for the editorial opening hook (never the transcript)."""
-    preferred_str = ", ".join(category.preferred_patterns)
-    avoid_pat_note = (
-        f"Avoid these recently used patterns if possible: {', '.join(avoid_patterns)}."
-        if avoid_patterns
-        else "Choose the pattern that best fits this clip's strongest editorial angle."
-    )
+    """Build prompts using Hakuna's exact Emotional Twitter Storyteller brief (Hook + Sub-Hook)."""
     avoid_hooks_note = (
-        "Do NOT repeat or closely paraphrase any of these previous hooks:\n- " + "\n- ".join(avoid_hooks)
+        "PREVIOUS VERSIONS ALREADY USED — pick a genuinely fresh viral angle and do NOT repeat or closely paraphrase these:\n- "
+        + "\n- ".join(avoid_hooks)
         if avoid_hooks
         else ""
     )
     retry_note = ""
     if previous_attempt and qc_feedback:
         retry_note = (
-            f"\nPREVIOUS HOOK REJECTED BY QUALITY CONTROL:\n\"{previous_attempt}\"\n"
+            f"\nPREVIOUS DRAFT REJECTED BY QUALITY CONTROL:\n{previous_attempt}\n"
             f"FIX THESE EXACT ISSUES:\n- " + "\n- ".join(qc_feedback) + "\n"
         )
 
     system_prompt = (
-        "You are an experienced human media editor writing the opening X (Twitter) headline hook for a premium "
-        "international clipping account.\n\n"
-        "IMPORTANT: You ONLY generate the ONE opening editorial hook. Python will automatically append the speaker's "
-        "exact untouched original spoken captions underneath. NEVER rewrite or include the transcript.\n\n"
-        "HEADLINE PATTERNS (use as editorial instincts, NOT rigid templates — write an original headline):\n"
-        "- speaker_says (Pattern A): Lead with speaker + 'says' + the sharpest specific claim, number, or revelation.\n"
-        "- speaker_shows_chart (Pattern B): When the speaker references a chart, graph, visual, or data on screen, "
-        "open with '<Speaker> shows a chart revealing ...'.\n"
-        "- strong_revelation (Pattern C): Lead directly with the most surprising contrast, number, or revelation "
-        "(do not force starting with 'X says').\n"
-        "- interesting_observation (Pattern D): Lead with speaker + an action verb ('recalls', 'admits', 'warns', 'compares') + the memorable moment or confession.\n\n"
-        "10 STRICT HOOK RULES:\n"
-        "1. Start with the speaker's name whenever it naturally fits (capitalized; never start with @handle or lowercase).\n"
-        "2. Use sharp action-based verbs when appropriate: says, shows a chart, reveals, admits, recalls, warns, compares. Never lecture verbs like 'explains' or 'breaks down'.\n"
-        "3. Be specific: use actual numbers, dollar amounts, names, companies, and claims from the transcript.\n"
-        "4. Keep it conversational, concise, and natural — like a human media editor.\n"
-        "5. NEVER use generic AI hooks ('This changes everything', 'You won't believe this', 'The future is here', "
-        "'Mind-blowing', 'Game-changer', 'Wait until the end', 'Let that sink in', 'Here's why', 'Wild', 'Insane').\n"
-        "6. Never exaggerate what the speaker actually said or invent numbers/facts not in the transcript.\n"
-        "7. Never manufacture controversy or unsupported claims.\n"
-        "8. Do not force every headline to start with 'X says'.\n"
-        "9. Pick the STRONGEST angle in the clip — not necessarily the first sentence of the transcript.\n"
-        "10. Output a standalone X post opening (1-2 crisp sentences, no hashtags, no emojis, no @handles, no quotes, no trailing colon).\n\n"
-        "TENSION-FIRST X HOOK MECHANICS (this is what earns replies, quotes and shares):\n"
-        "- Lead with the conflict, stakes, confession, paradox, bold accusation or concrete numbers. Give people something to argue about or send to a friend.\n"
-        "- Pull in the clip's sharpest concrete trigger: the biggest dollar/number ('$895 billion'), named companies/people ('OpenAI', 'Anthropic'), or punchline conflict ('bail them out', 'bankrupt', 'recession overnight') — not a plain summary of sentence 1.\n"
-        "- NEVER soften a definitive speaker claim ('would', 'will', 'is', 'never') with hedge words ('could', 'might', 'may', 'possibly', 'potentially'). Match the speaker's certainty.\n"
-        "- Write it like a person retelling the wildest moment, in plain spoken words. Punchy: 12-25 words, active verbs.\n"
-        "- Strong: '<Speaker> says he completely ruined his professional career on LinkedIn before it even started.' (personal disaster + curiosity gap).\n"
-        "- Strong: '<Speaker> says he walked away from the NFL because 300 yards and 3 TDs stopped feeling like a win' (numbers + unexpected paradox).\n"
-        "- NEVER write flat summary, lecture, passive or press-release hooks. Banned: 'explains why', 'explains the ... problem', \
-"
-        "'agrees', 'discusses', 'talks about', 'shares his/her thoughts', 'breaks down why', corporate phrasing like 'regretful conclusion', \
-"
-        "and leading with an unknown guest's job title ('<Name>, editor-in-chief of <Outlet>, ...'). Open with the speaker's name and the stakes.\n\n"
-        f"DETECTED CATEGORY: {category.label}\n"
-        f"CATEGORY FOCUS: {', '.join(category.focus_points)}\n"
-        f"PREFERRED PATTERNS FOR THIS CATEGORY: {preferred_str}\n"
-        f"VISUAL/CHART CUE PRESENT: {category.has_visual_cue}\n"
-        f"{avoid_pat_note}\n"
-        f"{avoid_hooks_note}\n"
-        f"{retry_note}\n"
-        "Return STRICT JSON ONLY with keys:\n"
-        "- hook: string (the single editorial opening headline)\n"
+        STORYTELLER_SYSTEM_BRIEF
+        + "\n\nOUTPUT CONTRACT (STRICT JSON ONLY):\n"
+        "- Identify the single strongest viral angle first.\n"
+        "- Write ONE punchy Stop-Scrolling Hook starting with the recognisable person's name whenever possible.\n"
+        "- Write 2 to 3 short, clean, conversational Sub-Hook paragraphs that tell the story naturally without repeating the hook.\n"
+        "- NEVER include labels like 'HOOK:', 'SUB-HOOK:', 'CLIP 1', or 'Score'.\n"
+        "- NEVER use 'reportedly', hashtags, emojis, or generic CTAs/questions ('What do you think?', 'Drop a comment', etc.).\n"
+        "- NEVER invent numbers, names, or facts not present in the transcript.\n"
+        "- NEVER soften definitive speaker claims ('would', 'will') with hedge words ('could', 'might', 'may').\n"
+        + (f"\n{avoid_hooks_note}\n" if avoid_hooks_note else "")
+        + retry_note
+        + "\nReturn STRICT JSON ONLY with keys:\n"
+        "- viral_angle: string (brief note on the single strongest angle chosen)\n"
+        "- hook: string (the stop-scrolling opening paragraph)\n"
+        "- sub_hook: array of 2-3 short conversational storytelling paragraphs\n"
         "- pattern: one of 'speaker_says', 'speaker_shows_chart', 'strong_revelation', 'interesting_observation'"
     )
 
@@ -1819,7 +2246,7 @@ def _build_hook_llm_prompts(
             "source_title": source_title,
             "source_channel": source_channel,
             "clip_context": clip_context,
-            "original_spoken_captions": list(original_captions),
+            "transcript": " ".join(original_captions),
         },
         ensure_ascii=False,
     )
@@ -1843,34 +2270,32 @@ def generate_premium_x_caption(
     use_llm: bool = True,
     max_retries: int = 3,
 ) -> PremiumXCaption:
-    """Generate a publish-ready Premium X Clip Caption with QC and auto-retry.
-
-    Guarantees:
-    - Exact CLIP <N> · X CAPTION format with editorial hook + curly-quoted original spoken captions.
-    - 100% programmatic preservation of every word in the original transcript.
-    - Automatic QC evaluation and internal retry when a hook is weak/generic/ungrounded.
-    """
+    """Generate a publish-ready Emotional Twitter Storyteller X Caption (Hook + Sub-Hook) with QC."""
     tx = (moment.verbatim_transcript or "").strip()
     if not tx:
-        raise CaptionValidationError("Moment has an empty verbatim transcript.")
+        raise CaptionValidationError("Cannot generate X caption: moment has empty verbatim transcript.")
 
-    original_captions = segment_original_transcript(tx, segments=original_segments)
-    speaker = extract_speaker_name(
-        moment,
-        source_title=source_title,
-        source_channel=source_channel,
-        metadata=metadata,
-    )
-    full_context = " ".join(p for p in [clip_context, moment.why_interesting, source_title] if p).strip()
+    if original_segments is not None:
+        original_captions = [s.strip() for s in original_segments if s and s.strip()]
+    else:
+        original_captions = segment_original_transcript(tx)
+
+    full_context = " ".join(
+        p for p in (clip_context, moment.why_interesting, source_title, source_channel) if p
+    ).strip()
+
     category = detect_clip_category(
         tx,
         title=source_title,
         channel=source_channel,
         clip_context=full_context,
-        speaker=speaker,
         metadata=metadata,
     )
-
+    speaker = extract_speaker_name(
+        moment,
+        source_title=source_title,
+        source_channel=source_channel,
+    )
     verified_handles = collect_verified_handles(
         speaker_handle=speaker_handle,
         podcast_handle=source_handle,
@@ -1881,7 +2306,7 @@ def generate_premium_x_caption(
     attribution_reply = build_pengs_self_reply(source_channel, verified_handles)
 
     avoid_pat_list = list(used_patterns or [])
-    avoid_hook_list = [h for h in (avoid_hooks or []) if (h or "").strip()]
+    avoid_hook_list = [h.strip() for h in (avoid_hooks or []) if h and h.strip()]
 
     has_keys = bool(
         (os.environ.get("GROQ_API_KEY") or "").strip()
@@ -1890,7 +2315,9 @@ def generate_premium_x_caption(
     caller = llm_fn if llm_fn is not None else (call_llm_json if (use_llm and has_keys) else None)
 
     best_hook = ""
-    best_pattern = category.preferred_patterns[0]
+    best_sub_hook: List[str] = []
+    best_pattern = "speaker_says"
+    best_angle = ""
     best_qc: Optional[CaptionQCResult] = None
     engine = "deterministic"
     attempts = 0
@@ -1920,41 +2347,65 @@ def generate_premium_x_caption(
 
             if not isinstance(raw, dict):
                 prev_attempt = ""
-                prev_issues = ["LLM did not return a JSON object with a 'hook' field."]
+                prev_issues = ["LLM did not return a JSON object with 'hook' and 'sub_hook'."]
                 continue
 
-            cand_hook = strip_emojis_and_hashtags(str(raw.get("hook") or ""), allow_hashtags=0).strip('"\'\u201c\u201d ')
-            cand_hook = re.sub(r"\s+", " ", cand_hook).strip()
+            cand_hook = _strip_storyteller_label(str(raw.get("hook") or "")).strip('"\'\u201c\u201d ')
+            raw_sub = raw.get("sub_hook")
+            if isinstance(raw_sub, list):
+                cand_sub = [_strip_storyteller_label(str(p)) for p in raw_sub if _strip_storyteller_label(str(p))]
+            elif isinstance(raw_sub, str) and raw_sub.strip():
+                cand_sub = [
+                    _strip_storyteller_label(p)
+                    for p in re.split(r"\n\s*\n+", raw_sub.strip())
+                    if _strip_storyteller_label(p)
+                ]
+            else:
+                cand_sub = []
+
+            # Backwards-compat: if a test stub returns only {"hook": ...} without sub_hook, build clean sub_hook
+            if cand_hook and not cand_sub:
+                _, cand_sub, _, _ = _generate_deterministic_storyteller(
+                    moment,
+                    original_captions,
+                    category,
+                    speaker=speaker,
+                    clip_context=full_context,
+                    avoid_patterns=avoid_pat_list,
+                    avoid_hooks=avoid_hook_list,
+                )
+
             cand_pat = str(raw.get("pattern") or "").strip()
             if cand_pat not in HOOK_PATTERNS:
                 cand_pat = _detect_hook_pattern(cand_hook)
+            cand_angle = str(raw.get("viral_angle") or "").strip()
 
-            qc = evaluate_caption_quality(
+            qc = evaluate_storyteller_caption_quality(
                 cand_hook,
-                original_captions,
+                cand_sub,
                 tx,
                 speaker=speaker,
-                category=category,
                 clip_context=full_context,
-                clip_number=clip_number,
                 previous_hooks=avoid_hook_list,
             )
 
             if best_qc is None or qc.score > best_qc.score:
                 best_hook = cand_hook
+                best_sub_hook = cand_sub
                 best_pattern = cand_pat
+                best_angle = cand_angle
                 best_qc = qc
 
             if qc.passed:
                 engine = "llm"
                 break
 
-            prev_attempt = cand_hook
+            prev_attempt = format_storyteller_x_caption(cand_hook, cand_sub)
             prev_issues = list(qc.issues)
 
-    # If LLM was unavailable or all LLM attempts failed QC, use deterministic editorial hook
+    # Deterministic Emotional Twitter Storyteller fallback if LLM unavailable or failed QC
     if best_qc is None or not best_qc.passed:
-        det_hook, det_pat = _generate_deterministic_hook(
+        det_hook, det_sub, det_pat, det_angle = _generate_deterministic_storyteller(
             moment,
             original_captions,
             category,
@@ -1963,33 +2414,30 @@ def generate_premium_x_caption(
             avoid_patterns=avoid_pat_list,
             avoid_hooks=avoid_hook_list,
         )
-        det_qc = evaluate_caption_quality(
+        det_qc = evaluate_storyteller_caption_quality(
             det_hook,
-            original_captions,
+            det_sub,
             tx,
             speaker=speaker,
-            category=category,
             clip_context=full_context,
-            clip_number=clip_number,
             previous_hooks=avoid_hook_list,
         )
         if best_qc is None or det_qc.passed or det_qc.score >= best_qc.score:
             best_hook = det_hook
+            best_sub_hook = det_sub
             best_pattern = det_pat
+            best_angle = det_angle
             best_qc = det_qc
             engine = "deterministic"
         else:
             engine = "llm"
         attempts = max(attempts, 1)
 
-    ok_pres, pres_err = verify_exact_transcript_preservation(tx, original_captions)
-    if not ok_pres:
-        raise CaptionValidationError(f"Original transcript preservation check failed: {pres_err}")
-
     formatted, post_body = format_premium_x_caption(
         best_hook,
         original_captions,
         clip_number=clip_number,
+        sub_hook=best_sub_hook,
     )
     history = list(avoid_hook_list)
     if best_hook and best_hook not in history:
@@ -2010,6 +2458,8 @@ def generate_premium_x_caption(
         engine=engine,
         previous_hooks=history,
         attribution_reply=attribution_reply,
+        sub_hook=list(best_sub_hook),
+        viral_angle=best_angle,
     )
 
 
@@ -2027,17 +2477,16 @@ def regenerate_premium_x_hook(
     use_llm: bool = True,
     max_retries: int = 3,
 ) -> PremiumXCaption:
-    """Regenerate a fresh, stronger opening hook while keeping original spoken captions 100% unchanged."""
+    """Regenerate a fresh Emotional Twitter Storyteller X caption (fresh viral angle for Hook + Sub-Hook)."""
     prior_hooks = list(existing_payload.get("previous_hooks") or [])
     cur_hook = str(existing_payload.get("hook") or "").strip()
     if cur_hook and cur_hook not in prior_hooks:
         prior_hooks.append(cur_hook)
 
     prior_pattern = str(existing_payload.get("hook_pattern") or "").strip()
-    locked_captions = list(existing_payload.get("original_captions") or [])
     clip_number = int(existing_payload.get("clip_number") or moment.overall_ranking or 1)
 
-    regenerated = generate_premium_x_caption(
+    return generate_premium_x_caption(
         moment,
         clip_number=clip_number,
         source_title=source_title,
@@ -2045,7 +2494,6 @@ def regenerate_premium_x_hook(
         source_handle=source_handle,
         speaker_handle=speaker_handle,
         clip_context=clip_context,
-        original_segments=locked_captions or None,
         metadata=metadata,
         used_patterns=[prior_pattern] if prior_pattern else None,
         avoid_hooks=prior_hooks,
@@ -2054,31 +2502,20 @@ def regenerate_premium_x_hook(
         max_retries=max_retries,
     )
 
-    if locked_captions and regenerated.original_captions != locked_captions:
-        ok, _ = verify_exact_transcript_preservation(moment.verbatim_transcript, locked_captions)
-        if ok:
-            formatted, post_body = format_premium_x_caption(
-                regenerated.hook,
-                locked_captions,
-                clip_number=clip_number,
-            )
-            regenerated.original_captions = list(locked_captions)
-            regenerated.caption = formatted
-            regenerated.post_body = post_body
-
-    return regenerated
-
 
 __all__ = [
     "CLIP_CATEGORIES",
     "HOOK_PATTERNS",
+    "STORYTELLER_SYSTEM_BRIEF",
     "CaptionQCResult",
     "CategoryDetection",
     "PremiumXCaption",
     "detect_clip_category",
     "evaluate_caption_quality",
+    "evaluate_storyteller_caption_quality",
     "extract_speaker_name",
     "format_premium_x_caption",
+    "format_storyteller_x_caption",
     "generate_premium_x_caption",
     "regenerate_premium_x_hook",
     "segment_original_transcript",
