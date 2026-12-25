@@ -120,6 +120,42 @@ def _escape_ass(text: str) -> str:
     return text.replace("\\", r"\\").replace("{", r"\{").replace("}", r"\}").replace("\n", r"\N")
 
 
+def fallback_cues_from_transcript(
+    transcript_text: str,
+    duration_s: float,
+    max_words_per_cue: int = 6,
+    max_chars_per_cue: int = 40,
+) -> List[SubtitleCue]:
+    """Synthesize evenly timed cues from verbatim transcript when word timestamps are absent."""
+    words = [w for w in (transcript_text or "").strip().split() if w]
+    if not words:
+        return []
+    total_dur = max(0.5, float(duration_s or 1.0))
+    chunks: List[List[str]] = []
+    buf: List[str] = []
+    for w in words:
+        proj = sum(len(x) + 1 for x in buf) + len(w)
+        if buf and (len(buf) >= max_words_per_cue or proj > max_chars_per_cue):
+            chunks.append(buf)
+            buf = []
+        buf.append(w)
+        if w.endswith((".", "?", "!")):
+            chunks.append(buf)
+            buf = []
+    if buf:
+        chunks.append(buf)
+    total_words = sum(len(c) for c in chunks)
+    cues: List[SubtitleCue] = []
+    cursor = 0.0
+    for idx, ch in enumerate(chunks, start=1):
+        span = total_dur * (len(ch) / max(1, total_words))
+        start = round(cursor, 3)
+        end = round(min(total_dur, cursor + max(0.25, span)), 3)
+        cues.append(SubtitleCue(index=idx, start=start, end=max(start + 0.1, end), text=" ".join(ch)))
+        cursor = end
+    return cues
+
+
 def generate_ass(
     clip_words: Sequence[WordToken],
     dest_path: Optional[str | Path] = None,
@@ -128,8 +164,13 @@ def generate_ass(
     cues: Optional[Sequence[SubtitleCue]] = None,
 ) -> str:
     cue_list = list(cues) if cues is not None else group_words_into_cues(clip_words)
-    font_size = max(28, int(round(video_height * 0.044)))
-    margin_v = max(30, int(round(video_height * 0.065)))
+    is_portrait = video_height > video_width
+    ref_dim = min(video_width, video_height)
+    font_size = max(28, int(round(ref_dim * 0.048)))
+    outline_px = max(2, int(round(font_size * 0.08)))
+    shadow_px = max(1, int(round(font_size * 0.04)))
+    margin_lr = max(40, int(round(video_width * 0.06)))
+    margin_v = max(36, int(round(video_height * (0.14 if is_portrait else 0.075))))
 
     header = (
         "[Script Info]\n"
@@ -142,8 +183,8 @@ def generate_ass(
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,DejaVu Sans,{font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H96000000,"
-        f"-1,0,0,0,100,100,0,0,3,2,0,2,60,60,{margin_v},1\n\n"
+        f"Style: Default,DejaVu Sans,{font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,"
+        f"-1,0,0,0,100,100,0,0,1,{outline_px},{shadow_px},2,{margin_lr},{margin_lr},{margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )

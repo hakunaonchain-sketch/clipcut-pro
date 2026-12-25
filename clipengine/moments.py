@@ -435,24 +435,35 @@ def _build_detection_prompts(
 ) -> tuple[str, str]:
     criteria_list = "\n".join(f"{i + 1}. {c}" for i, c in enumerate(CRITERIA))
     system = (
-        "You are a senior podcast and interview clipping editor. Find ONLY genuinely exceptional "
-        "standalone moments from a numbered transcript.\n\n"
+        "You are an elite Emotional Twitter Storyteller clipping editor for podcasts and interviews. "
+        "Find ONLY genuinely stop-scrolling, deeply human standalone story moments from a numbered transcript.\n\n"
         "Evaluate every candidate against these 12 criteria:\n"
         f"{criteria_list}\n\n"
+        "HIGHEST PRIORITY — HUNT FOR EMOTIONAL TWITTER STORYTELLER ARCS:\n"
+        "- Deeply human emotional stories: hidden grief, heartbreak, loyalty, personal sacrifice, quiet kindness, "
+        "vulnerability, regret, family tension, or raw candid confessions that make viewers on X genuinely feel something.\n"
+        "- Surprising, shocking, ironic, or hilariously unbelievable behind-the-scenes Hollywood, celebrity, founder, "
+        "or interview moments where a real human story unfolds with tension and payoff.\n"
+        "- Complete narrative arc: clean curiosity-creating opening (never mid-sentence or boring host setup) -> "
+        "rising human tension, conflict, or vivid detail -> emotional punchline, reveal, or mic-drop ending "
+        "(NEVER cut off right before the payoff!).\n\n"
+        "REJECT / DEMOTE (skip or score below 7.0):\n"
+        "- Generic self-help, motivational clichés, or business-bro advice ('work hard', 'wake up at 5am', 'consistency is key', 'here are 3 tips').\n"
+        "- Dry news summaries, surface-level small talk, promo/sponsor plugs, or flat informational explanations with no human stakes, emotion, irony, or surprise.\n\n"
         "STRICT RULES:\n"
-        "- NEVER select a moment simply because someone speaks loudly or acts emotional.\n"
+        "- NEVER select a moment simply because someone speaks loudly or acts performative without a real story.\n"
         "- Every moment MUST make complete sense to a cold viewer without watching the full video.\n"
         "- Prioritize quality over quantity. If nothing is strong, return [].\n"
         "- NEVER invent timestamps or rewrite quotes. Return ONLY exact integer segment_start_id and segment_end_id.\n"
         '- Identify speaker ONLY if clearly named in metadata/transcript; otherwise return "Speaker 1".\n'
         "- Target clip length: 25 to 58 seconds (strictly under 60s preferred; hard bounds 15 to 180 seconds).\n"
         "- STRONGLY REWARD X-native viral triggers (what drives replies, quote-tweets, and link shares):\n"
-        "  1. Concrete numbers or dollar stakes (e.g. '$895 billion', '$1,000 to $66M').\n"
-        "  2. Named companies, billionaires, public figures, or institutions.\n"
-        "  3. Bold definitive predictions, confessions, accusations, or contrarian takes.\n"
-        "  4. Self-contained mini-story (cold viewer needs zero prior podcast context).\n"
-        "  5. Strong first-3-seconds opening line (starts immediately on tension/claim, zero throat-clearing).\n"
-        "  6. Clean punchline/payoff ending (stop right on the speaker's punchline; NEVER include trailing host acknowledgements or transitions like 'Interesting, so let's move on...').\n\n"
+        "  1. Emotional pull, human stakes, vulnerability, irony, or unbelievable real-life twists.\n"
+        "  2. Concrete numbers or dollar stakes (e.g. '$895 billion', '$1,000 to $66M') when tied to real stakes.\n"
+        "  3. Named public figures, companies, billionaires, or institutions.\n"
+        "  4. Bold definitive confessions, predictions, accusations, or contrarian takes.\n"
+        "  5. Self-contained mini-story (cold viewer needs zero prior podcast context) with a strong first-3-seconds opening line (zero throat-clearing).\n"
+        "  6. Clean punchline/payoff ending (stop right on the speaker's punchline or emotional reveal; NEVER include trailing host acknowledgements or transitions like 'Interesting, so let's move on...').\n\n"
         'Return strict JSON: {"moments": [{"segment_start_id": int, "segment_end_id": int, '
         '"speaker": str, "matched_criteria": [str], "why_interesting": str, '
         '"standalone_score": 0-10, "hook_score": 0-10, "shareability_score": 0-10}]}'
@@ -483,13 +494,36 @@ _HEURISTIC_TENSION_RE = re.compile(
     re.IGNORECASE,
 )
 _HEURISTIC_ENTITY_RE = re.compile(r"(?<!^)(?<![.!?]\s)\b[A-Z][a-zA-Z0-9&'.-]{2,}\b")
+_HEURISTIC_EMOTION_STORY_RE = re.compile(
+    r"\b(?:died|death|grief|cried|crying|tears|heartbreak|heartbroken|sacrificed|sacrifice|"
+    r"loyal|loyalty|forgive|forgave|regret|guilt|ashamed|lonely|homeless|paralyzed|"
+    r"hospital|funeral|goodbye|promised|brother|mother|father|daughter|son|wife|husband|family|"
+    r"divorce|addiction|sober|prison|cancer|saved my life|laughed|ironic|hilarious|unbelievable|"
+    r"embarrassed|confession|confessed|vulnerable|scared|terrified|bleak|darkest|broke down|"
+    r"miss him|miss her|miss you|never forgot|kindness|helped me|resentment|hate you)\b",
+    re.IGNORECASE,
+)
+_HEURISTIC_STORY_ARC_RE = re.compile(
+    r"\b(?:remember when|years later|months later|that day|one day|walked into|told me|said to me|"
+    r"wrote to|called me|turned out|realized|for the first time|ever since|back then|when i was|"
+    r"in 19\d\d|in 20\d\d)\b",
+    re.IGNORECASE,
+)
+_HEURISTIC_GENERIC_ADVICE_RE = re.compile(
+    r"\b(?:wake up at (?:4|5|five)\s*a\.?m\.?|work hard(?:er)?|hustle hard(?:er)?|"
+    r"grind every day|consistency is key|believe in yourself|never give up|"
+    r"here are (?:three|3|five|5|ten|10) tips|mindset is everything|stay focused and|"
+    r"morning routine|invest in yourself|success takes time|take action today|"
+    r"according to a new report|in this episode we|brought to you by|sponsored by|like and subscribe)\b",
+    re.IGNORECASE,
+)
 
 
 def _heuristic_window_scores(
     window_groups: Sequence[Sequence[WordToken]],
     main_speaker: str,
 ) -> Tuple[float, float, float, str, List[str]]:
-    """Score a sentence-aligned candidate window on X-native viral triggers (0-10 sub-scores)."""
+    """Score a sentence-aligned candidate window on emotional storyteller + X-native viral triggers (0-10)."""
     words = [w for g in window_groups for w in g]
     text = " ".join(w.word for w in words).strip()
     if not text:
@@ -498,15 +532,20 @@ def _heuristic_window_scores(
     nums = _HEURISTIC_NUMBER_RE.findall(text)
     tensions = set(m.lower() for m in _HEURISTIC_TENSION_RE.findall(text))
     entities = set(_HEURISTIC_ENTITY_RE.findall(text))
+    emotions = set(m.lower() for m in _HEURISTIC_EMOTION_STORY_RE.findall(text))
+    story_arcs = set(m.lower() for m in _HEURISTIC_STORY_ARC_RE.findall(text))
+    generic_hits = set(m.lower() for m in _HEURISTIC_GENERIC_ADVICE_RE.findall(text))
 
     clean_open = not _is_weak_opening_sentence(window_groups[0], main_speaker)
     clean_end = not _is_weak_trailing_sentence(window_groups[-1], main_speaker)
     complete_end = text.endswith((".", "?", "!", '"', "”"))
 
-    # Calibrate 0-10 sub-scores so genuine concrete bangers hit ~80-90 editorial_score while
-    # bland/filler windows land < 75 and get filtered cleanly.
+    # Calibrate 0-10 sub-scores so emotional storyteller arcs and concrete bangers hit ~80-92
+    # editorial_score while bland filler or generic advice lands < 75 and gets filtered cleanly.
     hook = 6.2
     hook += min(1.8, 0.75 * len(tensions))
+    hook += min(1.8, 0.75 * len(emotions))
+    hook += min(0.7, 0.45 * len(story_arcs))
     hook += min(1.0, 0.65 * len(nums))
     hook += 0.55 if len(entities) >= 2 else (0.3 if entities else 0.0)
     if clean_open:
@@ -521,31 +560,47 @@ def _heuristic_window_scores(
         standalone += 0.6
     if len(words) >= 35:
         standalone += 0.6
-    if entities or nums:
+    if entities or nums or emotions:
         standalone += 0.5
+    if story_arcs and emotions:
+        standalone += 0.4
 
     share = 6.0
     share += min(1.7, 0.65 * len(tensions))
+    share += min(1.8, 0.70 * len(emotions))
+    share += min(0.6, 0.40 * len(story_arcs))
     share += min(1.0, 0.6 * len(nums))
     share += min(0.7, 0.35 * len(entities))
     if clean_end:
         share += 0.3
+
+    first_sent_text = " ".join(w.word for w in window_groups[0]).strip()
+    opens_on_generic = bool(_HEURISTIC_GENERIC_ADVICE_RE.search(first_sent_text))
+    if opens_on_generic or (generic_hits and not (emotions and story_arcs)):
+        penalty = min(2.8, 1.4 * max(1, len(generic_hits)))
+        hook -= penalty
+        share -= penalty
+        standalone -= min(1.4, 0.7 * max(1, len(generic_hits)))
 
     standalone = round(max(0.0, min(9.5, standalone)), 2)
     hook = round(max(0.0, min(9.5, hook)), 2)
     share = round(max(0.0, min(9.5, share)), 2)
 
     matched: List[str] = []
+    if emotions:
+        matched.append("Emotional moments")
+    if story_arcs or len(words) >= 45:
+        matched.append("Personal stories")
     if nums:
         matched.append("Financial insights")
     if len(tensions) >= 2:
         matched.append("Strong opinions")
     if entities:
         matched.append("Surprising revelations")
-    if len(words) >= 45:
-        matched.append("Personal stories")
 
     why_bits: List[str] = []
+    if emotions:
+        why_bits.append("emotional human story (" + ", ".join(sorted(emotions)[:2]) + ")")
     if nums:
         why_bits.append(f"concrete stakes ({nums[0]})")
     if entities:

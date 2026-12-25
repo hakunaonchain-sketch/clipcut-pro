@@ -11,7 +11,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from .ingest import MediaInfo, probe_media
 from .moments import Moment
-from .subtitles import SubtitleCue, build_clip_words, generate_ass, generate_srt
+from .subtitles import SubtitleCue, build_clip_words, fallback_cues_from_transcript, generate_ass, generate_srt
 from .transcribe import WordToken
 
 
@@ -129,7 +129,7 @@ def cut_clip(
     output_path: str | Path,
     all_words: Sequence[WordToken] = (),
     media_info: Optional[MediaInfo] = None,
-    burn_subtitles: bool = False,
+    burn_subtitles: bool = True,
     custom_cues: Optional[Sequence[SubtitleCue]] = None,
     preview: bool = False,
     max_height: Optional[int] = None,
@@ -175,10 +175,13 @@ def cut_clip(
             word_start_id=moment.word_start_id if all_words else None,
             word_end_id=moment.word_end_id if all_words else None,
         )
+        effective_cues = custom_cues
+        if effective_cues is None and not clip_words and (moment.verbatim_transcript or "").strip():
+            effective_cues = fallback_cues_from_transcript(moment.verbatim_transcript, clip_dur)
         srt_path = out.with_suffix(".srt")
         ass_path = out.with_suffix(".ass")
-        generate_srt(clip_words, dest_path=srt_path, cues=custom_cues)
-        generate_ass(clip_words, dest_path=ass_path, video_width=target_w, video_height=target_h, cues=custom_cues)
+        generate_srt(clip_words, dest_path=srt_path, cues=effective_cues)
+        generate_ass(clip_words, dest_path=ass_path, video_width=target_w, video_height=target_h, cues=effective_cues)
         vf_parts.append(f"ass=filename={_escape_ffmpeg_filter_path(ass_path)}")
 
     vf_expr = ",".join(vf_parts)
@@ -277,7 +280,7 @@ def render_final_export(
     output_path: str | Path,
     all_words: Sequence[WordToken] = (),
     media_info: Optional[MediaInfo] = None,
-    burn_subtitles: bool = False,
+    burn_subtitles: bool = True,
     custom_cues: Optional[Sequence[SubtitleCue]] = None,
 ) -> ClipArtifact:
     return cut_clip(

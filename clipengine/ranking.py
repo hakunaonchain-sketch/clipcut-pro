@@ -16,13 +16,13 @@ EDITORIAL_DISCLAIMER = (
 
 DIMENSION_WEIGHTS: Dict[str, float] = {
     "hook_strength": 1.3,
-    "standalone_context": 1.4,
-    "emotional_engagement": 0.9,
-    "information_value": 1.1,
+    "standalone_context": 1.3,
+    "emotional_engagement": 1.2,
+    "information_value": 0.9,
     "originality": 0.9,
-    "storytelling": 1.1,
-    "audience_relevance": 0.9,
-    "shareability": 1.0,
+    "storytelling": 1.3,
+    "audience_relevance": 0.8,
+    "shareability": 0.9,
     "opening_strength": 0.7,
     "ending_satisfaction": 0.7,
 }
@@ -37,6 +37,8 @@ PENALTY_NAMES: Tuple[str, ...] = (
     "depends_on_previous_footage",
     "misleading_or_sensational_framing",
     "trailing_host_transition",
+    "generic_advice_or_cliche",
+    "flat_dry_summary",
 )
 
 WEAK_OPENING_RE = re.compile(
@@ -74,6 +76,40 @@ BOLD_CLAIM_RE = re.compile(
     r"\b(?:bankrupt|recession|bail\s*(?:them\s*)?out|collapse|crash|ruined|tanked|fired|lied|scam|"
     r"never|always|would\s+go|will\s+go|out of business|wiped out|hates?\s+(?:you|them)\s+forever|"
     r"dictated|resentment|commitments|billion|million)\b",
+    re.IGNORECASE,
+)
+
+EMOTIONAL_STORY_RE = re.compile(
+    r"\b(?:died|death|grief|cried|crying|tears|heartbreak|heartbroken|sacrificed|sacrifice|"
+    r"loyal|loyalty|forgive|forgave|regret|regretful|guilt|ashamed|lonely|homeless|paralyzed|"
+    r"hospital|funeral|goodbye|promised|brother|mother|father|daughter|son|wife|husband|family|"
+    r"divorce|addiction|sober|prison|cancer|saved my life|laughed|ironic|hilarious|unbelievable|"
+    r"embarrassed|confession|confessed|vulnerable|scared|terrified|bleak|darkest|broke down|"
+    r"miss him|miss her|miss you|never forgot|kindness|helped me|resentment|hate you|tanked)\b",
+    re.IGNORECASE,
+)
+
+STORY_ARC_RE = re.compile(
+    r"\b(?:remember when|years later|months later|that day|one day|walked into|told me|said to me|"
+    r"wrote to|called me|turned out|realized|for the first time|ever since|back then|when i was|"
+    r"in 19\d\d|in 20\d\d)\b",
+    re.IGNORECASE,
+)
+
+GENERIC_ADVICE_RE = re.compile(
+    r"\b(?:wake up at (?:4|5|five)\s*a\.?m\.?|work hard(?:er)?|hustle hard(?:er)?|"
+    r"grind every day|consistency is key|believe in yourself|never give up|"
+    r"here are (?:three|3|five|5|ten|10) tips|mindset is everything|stay focused and|"
+    r"morning routine|invest in yourself|success takes time|take action today|"
+    r"discipline equals freedom|key takeaways?|secret to success is|you just have to work)\b",
+    re.IGNORECASE,
+)
+
+DRY_SUMMARY_RE = re.compile(
+    r"\b(?:according to a new report|in other news|in this episode we (?:cover|discuss)|"
+    r"today we are going to discuss|as previously reported|quarterly earnings report|"
+    r"market analysts say|to summarize the data|check the link in the description|"
+    r"brought to you by|sponsored by|like and subscribe|subscribe to the channel)\b",
     re.IGNORECASE,
 )
 
@@ -207,6 +243,17 @@ def _check_deterministic_penalties(
         reason = f"ends on trailing host transition/filler ('{m_trail.group(0).strip()}')" if m_trail else "trailing host transition"
         penalties.append(PenaltyItem("trailing_host_transition", 6.0, reason))
 
+    has_real_story = bool(EMOTIONAL_STORY_RE.search(text)) and bool(STORY_ARC_RE.search(text))
+    m_advice = GENERIC_ADVICE_RE.search(text)
+    if (m_advice and not has_real_story) or flags.get("generic_advice_or_cliche"):
+        reason = f"generic self-help/business cliché ('{m_advice.group(0)}')" if m_advice else "generic advice or cliché"
+        penalties.append(PenaltyItem("generic_advice_or_cliche", 12.0, reason))
+
+    m_dry = DRY_SUMMARY_RE.search(text)
+    if (m_dry and not has_real_story) or flags.get("flat_dry_summary"):
+        reason = f"dry news/promo summary ('{m_dry.group(0)}')" if m_dry else "flat dry summary"
+        penalties.append(PenaltyItem("flat_dry_summary", 10.0, reason))
+
     return penalties
 
 
@@ -229,14 +276,20 @@ def score_moment_editorial(
     has_numbers = bool(re.search(r"\$\s?\d|\d+%|\b\d+(?:,\d{3})+\b|\b\d+(?:\.\d+)?\s*(?:billion|million|thousand)\b|\b\d{2,}\b", text, re.IGNORECASE))
     has_named_entity = len(re.findall(r"(?<!^)\b[A-Z][a-zA-Z0-9&'.-]{2,}\b", text)) >= 1
     has_bold_claim = bool(BOLD_CLAIM_RE.search(text))
+    has_emotional_story = bool(EMOTIONAL_STORY_RE.search(text))
+    has_story_arc = bool(STORY_ARC_RE.search(text))
     ends_cleanly = text.endswith((".", "?", "!", '"', "”")) and not bool(TRAILING_TRANSITION_PENALTY_RE.search(text[-120:] if len(text) > 120 else text))
     starts_strong = bool(opening) and not WEAK_OPENING_RE.search(opening)
+
+    emo_crit = "emotional moments" in crit_lower or "personal stories" in crit_lower
+    emo_boost = (0.45 if has_emotional_story else 0.0) + (0.35 if emo_crit else 0.0) + (0.2 if (has_emotional_story and has_story_arc) else 0.0)
+    story_boost = (0.45 if has_story_arc else 0.0) + (0.35 if ("personal stories" in crit_lower or "emotional moments" in crit_lower) else 0.0) + (0.35 if len(text.split()) >= 45 else 0.0)
 
     breakdown: Dict[str, float] = {
         "hook_strength": _clamp10(ov.get("hook_strength", hook_score)),
         "standalone_context": _clamp10(ov.get("standalone_context", standalone_score)),
         "emotional_engagement": _clamp10(
-            ov.get("emotional_engagement", 7.8 if ("emotional moments" in crit_lower or "personal stories" in crit_lower) else (hook_score * 0.85))
+            ov.get("emotional_engagement", min(10.0, hook_score * 0.87 + emo_boost))
         ),
         "information_value": _clamp10(
             ov.get("information_value", 8.5 if (has_numbers or "financial insights" in crit_lower or "business lessons" in crit_lower) else (standalone_score * 0.9))
@@ -245,12 +298,12 @@ def score_moment_editorial(
             ov.get(
                 "originality",
                 8.2
-                if ("surprising revelations" in crit_lower or "unusual experiences" in crit_lower or "strong opinions" in crit_lower)
+                if ("surprising revelations" in crit_lower or "unusual experiences" in crit_lower or "strong opinions" in crit_lower or "funny or unexpected statements" in crit_lower)
                 else min(10.0, shareability_score * 0.88 + (0.35 if (has_bold_claim and has_named_entity) else 0.0)),
             )
         ),
         "storytelling": _clamp10(
-            ov.get("storytelling", 8.3 if ("personal stories" in crit_lower or len(text.split()) >= 45) else (standalone_score * 0.88))
+            ov.get("storytelling", min(10.0, standalone_score * 0.90 + story_boost))
         ),
         "audience_relevance": _clamp10(ov.get("audience_relevance", (standalone_score + shareability_score) / 2.0)),
         "shareability": _clamp10(ov.get("shareability", shareability_score)),

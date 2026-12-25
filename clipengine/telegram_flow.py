@@ -397,7 +397,7 @@ class ClipEngineTelegramController:
                     "premium_x": premium_x.to_dict(),
                     "transcript_segments": list(premium_x.original_captions),
                     "custom_cues": None,
-                    "subtitles_enabled": False,
+                    "subtitles_enabled": True,
                 },
                 "pack_pattern": pack.hook_pattern,
                 "premium_pattern": premium_x.hook_pattern,
@@ -460,9 +460,9 @@ class ClipEngineTelegramController:
             def _render_one(pair):
                 idx_i, ent_i = pair
                 m_i = _reconstruct_moment(ent_i["moment"])
-                out_f = out_dir / f"export_raw_m{idx_i}.mp4"
+                out_f = out_dir / f"export_sub_m{idx_i}.mp4"
                 try:
-                    art_i = render_final_export(info.source_path, m_i, out_f, all_words=tx.words, burn_subtitles=False)
+                    art_i = render_final_export(info.source_path, m_i, out_f, all_words=tx.words, burn_subtitles=True)
                     return idx_i, art_i, None
                 except Exception as exc:
                     return idx_i, None, str(exc)[:200]
