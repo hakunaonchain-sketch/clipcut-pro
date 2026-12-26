@@ -164,13 +164,19 @@ def generate_ass(
     cues: Optional[Sequence[SubtitleCue]] = None,
 ) -> str:
     cue_list = list(cues) if cues is not None else group_words_into_cues(clip_words)
+    # Sleek, compact burned-in captions. PlayResX/PlayResY are set to the real output
+    # resolution below, so Fontsize is in actual pixels and scales consistently from 720p to 1080p.
+    # Landscape: ~3.2% of frame height (23px @720p, 35px @1080p).
+    # Portrait: ~3.3% of frame width (36px @1080 wide), since the narrow frame wraps sooner.
     is_portrait = video_height > video_width
-    ref_dim = min(video_width, video_height)
-    font_size = max(28, int(round(ref_dim * 0.048)))
-    outline_px = max(2, int(round(font_size * 0.08)))
-    shadow_px = max(1, int(round(font_size * 0.04)))
-    margin_lr = max(40, int(round(video_width * 0.06)))
-    margin_v = max(36, int(round(video_height * (0.14 if is_portrait else 0.075))))
+    if is_portrait:
+        font_size = max(20, int(round(video_width * 0.033)))
+    else:
+        font_size = max(16, int(round(video_height * 0.032)))
+    outline_px = max(1.5, round(font_size * 0.065, 1))
+    shadow_px = max(0.8, round(font_size * 0.035, 1))
+    margin_lr = max(40, int(round(video_width * (0.08 if is_portrait else 0.06))))
+    margin_v = max(30, int(round(video_height * (0.15 if is_portrait else 0.07))))
 
     header = (
         "[Script Info]\n"

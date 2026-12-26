@@ -240,8 +240,8 @@ class TestBurnedInVideoCaptionsDefault(unittest.TestCase):
         ass_16_9 = generate_ass(cw, video_width=1920, video_height=1080)
         ass_9_16 = generate_ass(cw, video_width=1080, video_height=1920)
         # Crisp BorderStyle=1 outline+shadow, safe margins on both aspect ratios
-        self.assertIn(",1,4,2,2,115,115,81,1", ass_16_9)
-        self.assertIn(",1,4,2,2,65,65,269,1", ass_9_16)
+        self.assertIn(",1,2.3,1.2,2,115,115,76,1", ass_16_9)
+        self.assertIn(",1,2.3,1.3,2,86,86,288,1", ass_9_16)
 
         fb = fallback_cues_from_transcript("Robin Williams walked into the hospital room.", 3.0)
         self.assertTrue(fb)
