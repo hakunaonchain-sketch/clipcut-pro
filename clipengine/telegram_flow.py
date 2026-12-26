@@ -6,7 +6,7 @@ import re
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from .caption_intelligence import (
     PACK_STYLE_LABELS,
@@ -230,6 +230,95 @@ def extract_copyable_x_caption(entry: Dict[str, Any]) -> str:
         body = (active_cap.get("post_body") or active_cap.get("caption") or "").strip()
         return re.sub(r"^CLIP\s+\d+\s*\u00b7\s*X CAPTION\s*\n\n", "", body).strip()
     return ""
+
+
+TELEGRAM_TEXT_LIMIT = 4096
+
+
+def clip_transcript_text(entry: Dict[str, Any], words: Optional[Sequence[Any]] = None) -> str:
+    """Word-for-word transcript of the exact trimmed clip window.
+
+    Prefers the stored word tokens inside the moment's word_start_id..word_end_id range (the same
+    range the cutter and burned-in subtitles use), falling back to the moment's verbatim transcript.
+    Whitespace is normalised only; the words themselves are never rewritten.
+    """
+    moment = entry.get("moment") or {}
+    text = ""
+    try:
+        ws = moment.get("word_start_id")
+        we = moment.get("word_end_id")
+        if words and ws is not None and we is not None and int(we) >= int(ws):
+            picked = []
+            for w in words:
+                wid = w.get("id") if isinstance(w, dict) else getattr(w, "id", None)
+                if wid is None:
+                    continue
+                if int(ws) <= int(wid) <= int(we):
+                    picked.append(str(w.get("word") if isinstance(w, dict) else getattr(w, "word", "")))
+            text = " ".join(picked)
+    except Exception:
+        text = ""
+    if not text.strip():
+        text = str(moment.get("verbatim_transcript") or "")
+    text = re.sub(r"\s+", " ", text).strip()
+    if text and text[0].islower():
+        text = text[0].upper() + text[1:]
+    return text
+
+
+def format_clip_transcript_messages(clip_no: int, transcript: str, limit: int = TELEGRAM_TEXT_LIMIT) -> List[str]:
+    """Build the separate transcript message(s): '📝 Transcript (Clip X)' + clean readable text.
+
+    Splits safely under Telegram's 4096-character limit, preferring sentence boundaries.
+    """
+    body = re.sub(r"\s+", " ", (transcript or "")).strip()
+    if not body:
+        return [f"\U0001f4dd Transcript (Clip {clip_no})\n\nNo transcript text was available for this clip."]
+
+    header = f"\U0001f4dd Transcript (Clip {clip_no})"
+    single = f"{header}\n\n{body}"
+    if len(single) <= limit:
+        return [single]
+
+    # Reserve room for a part marker like " (2/3)".
+    budget = max(200, limit - len(header) - 16)
+    sentences = re.split(r"(?<=[.!?])\s+", body)
+    pieces: List[str] = []
+    for sent in sentences:
+        while len(sent) > budget:
+            cut = sent.rfind(" ", 0, budget)
+            if cut <= 0:
+                cut = budget
+            pieces.append(sent[:cut].strip())
+            sent = sent[cut:].strip()
+        if sent:
+            pieces.append(sent)
+
+    chunks: List[str] = []
+    cur = ""
+    for piece in pieces:
+        cand = f"{cur} {piece}".strip() if cur else piece
+        if len(cand) <= budget:
+            cur = cand
+        else:
+            if cur:
+                chunks.append(cur)
+            cur = piece
+    if cur:
+        chunks.append(cur)
+
+    total = len(chunks)
+    return [f"{header} ({i}/{total})\n\n{chunk}" for i, chunk in enumerate(chunks, start=1)]
+
+
+def send_clip_transcript(tg_mod: Any, chat_id: int, clip_no: int, entry: Dict[str, Any], words: Optional[Sequence[Any]] = None) -> None:
+    """Send the clip transcript in its own message(s). Never raises, so clip delivery cannot break."""
+    try:
+        text = clip_transcript_text(entry, words)
+        for msg in format_clip_transcript_messages(clip_no, text):
+            tg_mod.send_message(chat_id, msg)
+    except Exception:
+        pass
 
 
 def number_of(entry: Dict[str, Any]) -> int:
@@ -496,10 +585,12 @@ class ClipEngineTelegramController:
                         reply_markup=kb,
                         reply_to_message_id=vid_msg_id,
                     )
+                    send_clip_transcript(self.tg, chat_id, idx + 1, entry, tx.words)
                 else:
                     active_cap = entry["captions"].get(active_style) or entry["captions"].get("best_x") or entry["captions"]["yonann"]
                     card = format_moment_card(job.job_id, idx, m_obj, active_cap, caption_pack=entry.get("caption_pack"))
                     self.tg.send_message(chat_id, card, reply_markup=kb)
+                    send_clip_transcript(self.tg, chat_id, idx + 1, entry, tx.words)
             self.queue.update_job(job.job_id, status=JobStatus.AWAITING_PREVIEW, result=result)
         else:
             for idx, entry in enumerate(moments_data):
@@ -509,6 +600,7 @@ class ClipEngineTelegramController:
                 card = format_moment_card(job.job_id, idx, m_obj, active_cap, caption_pack=entry.get("caption_pack"))
                 kb = build_moment_keyboard(job.job_id, idx, active_style=active_style)
                 self.tg.send_message(chat_id, card, reply_markup=kb)
+                send_clip_transcript(self.tg, chat_id, idx + 1, entry, tx.words)
 
         return result
 
