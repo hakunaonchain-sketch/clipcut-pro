@@ -1186,7 +1186,37 @@ def _fallback_third_person(clause: str, speaker: str = "") -> str:
             fixed = low + "s"
         return f"{m.group(1)} {fixed}"
     s = re.sub(r"\b(he|she)\s+([a-z]+(?:['’][a-z]+)?)\b", _agree, s, flags=re.IGNORECASE)
+    # Degree adverbs sit between the pronoun and the verb ("I much more care" -> "he much more cares").
+    def _agree_after_degree(m: re.Match) -> str:
+        probe = re.match(r"(he|she)\s+(\S+)", f"{m.group(1)} {m.group(3)}", re.IGNORECASE)
+        fixed = _agree(probe)
+        return f"{m.group(1)} {m.group(2)} {fixed.split(' ', 1)[1]}"
+    s = re.sub(
+        r"\b(he|she)\s+((?:much|far|even|still|really)\s+more)\s+([a-z]+)\b",
+        _agree_after_degree,
+        s,
+        flags=re.IGNORECASE,
+    )
     return re.sub(r"\s+", " ", s).strip()
+
+
+_SENTENCE_STARTER_WORDS = {
+    "if", "the", "this", "that", "there", "these", "those", "when", "what", "where", "why", "how", "and",
+    "but", "so", "because", "after", "before", "while", "they", "he", "she", "we", "it", "you", "my",
+    "his", "her", "our", "in", "on", "at", "for", "as", "a", "an", "then", "now", "yes", "no", "okay",
+    "well", "yeah", "every", "all", "most", "some", "one", "people", "here", "just", "even", "i",
+}
+
+
+def _looks_like_proper_noun(word: str, transcript: str = "") -> bool:
+    """True when a leading capitalised word is a name (e.g. 'Robin'), so it must not be lowercased
+    when the clause is joined after 'says'. Common sentence-starter words are never treated as names."""
+    w = (word or "").strip(",;:.?!\"'\u201c\u201d\u2018\u2019")
+    if not w or not w[0].isupper() or w.lower() in _SENTENCE_STARTER_WORDS:
+        return False
+    if transcript:
+        return bool(re.search(rf"\b{re.escape(w)}\b", transcript))
+    return True
 
 
 def _fallback_clause(sentence: str, speaker: str = "", max_words: int = 20) -> str:
@@ -1223,7 +1253,12 @@ def _fallback_clause(sentence: str, speaker: str = "", max_words: int = 20) -> s
             words.pop()
     s = " ".join(words).rstrip(",;: ")
     s = _fallback_third_person(s, speaker)
-    if s and s[0].isupper() and not re.match(r"^(?:[A-Z][a-z]+\s+[A-Z]|[A-Z]{2,}|I\b)", s):
+    if (
+        s
+        and s[0].isupper()
+        and not re.match(r"^(?:[A-Z][a-z]+\s+[A-Z]|[A-Z]{2,}|I\b)", s)
+        and not _looks_like_proper_noun(s.split()[0])
+    ):
         s = s[0].lower() + s[1:]
     return s
 
@@ -1441,7 +1476,13 @@ def _generate_deterministic_hook(
         if re.match(r"^no (?:greater|bigger|worse|better|more)\b", detail, re.IGNORECASE):
             detail = "there's " + detail
         first_w = detail.split()[0].strip(",;:") if detail else ""
-        if detail and detail[0].isupper() and first_w not in mid_proper and not re.match(r"^(?:[A-Z][a-z]+\s+[A-Z]|[A-Z]{2,}|I\b)", detail):
+        if (
+            detail
+            and detail[0].isupper()
+            and first_w not in mid_proper
+            and not re.match(r"^(?:[A-Z][a-z]+\s+[A-Z]|[A-Z]{2,}|I\b)", detail)
+            and not _looks_like_proper_noun(first_w, full_tx)
+        ):
             detail = detail[0].lower() + detail[1:]
         return f"{subj} says {detail}."
 
@@ -2432,6 +2473,32 @@ def generate_premium_x_caption(
         else:
             engine = "llm"
         attempts = max(attempts, 1)
+
+    # Pre-send X hook quality gate: audit the finished caption and repair weak hooks
+    # (normal LLM rotation first, deterministic cleanup only if the repair fails).
+    pre_gate, _ = format_premium_x_caption(
+        best_hook,
+        original_captions,
+        clip_number=clip_number,
+        sub_hook=best_sub_hook,
+    )
+    try:
+        from .hook_gate import gate_x_caption
+
+        gate = gate_x_caption(
+            pre_gate,
+            speaker=speaker,
+            transcript=tx,
+            llm_fn=llm_fn,
+            use_llm=bool(use_llm and (llm_fn is not None or has_keys)),
+        )
+        if gate.changed and gate.caption.strip():
+            blocks = [b.strip() for b in re.split(r"\n\s*\n+", gate.caption.strip()) if b.strip()]
+            if blocks:
+                best_hook = blocks[0]
+                best_sub_hook = blocks[1:] or best_sub_hook
+    except Exception:
+        pass
 
     formatted, post_body = format_premium_x_caption(
         best_hook,

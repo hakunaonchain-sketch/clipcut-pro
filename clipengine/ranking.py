@@ -39,11 +39,13 @@ PENALTY_NAMES: Tuple[str, ...] = (
     "trailing_host_transition",
     "generic_advice_or_cliche",
     "flat_dry_summary",
+    "money_flex_without_vulnerability",
+    "dry_explainer",
 )
 
 WEAK_OPENING_RE = re.compile(
     r"^(?:um+|uh+|ah+|er+|so+|yeah|yep|well|anyway|anyways|basically|literally|"
-    r"welcome back|hey guys|what['’]s up|alright so|okay so|like i said)\b",
+    r"welcome back|hey guys|what['’]s up|alright so|okay so|like i said|so basically|i mean|let me tell you|here's the thing|here is the thing|to be honest)\b",
     re.IGNORECASE,
 )
 
@@ -110,6 +112,32 @@ DRY_SUMMARY_RE = re.compile(
     r"today we are going to discuss|as previously reported|quarterly earnings report|"
     r"market analysts say|to summarize the data|check the link in the description|"
     r"brought to you by|sponsored by|like and subscribe|subscribe to the channel)\b",
+    re.IGNORECASE,
+)
+
+
+# Raw confession with a real personal/financial cost (what actually broke out on @pengs_love).
+RAW_CONFESSION_RE = re.compile(
+    r"\b(?:adderall|addict(?:ed|ion)?|worthless|hated (?:myself|who i)|ashamed|shame|embarrass(?:ed|ing)|"
+    r"regret(?:ted)?|broke down|breakdown|depress(?:ed|ion)|suicid\w*|couldn['’]t stop|could not stop|"
+    r"hit rock bottom|rock bottom|lost everything|i was broke|went broke|confess(?:ed|ion)?|admit(?:ted)?|"
+    r"vulnerable|i cried|crying|felt like a failure|failure|empty inside|numb|alone|lonely|anxiety|panic attacks?|"
+    r"rehab|sober|overdos\w*|i hated|miserable|destroyed me|ruined my)\b",
+    re.IGNORECASE,
+)
+
+MONEY_FLEX_RE = re.compile(
+    r"\b(?:i|we)(?:['’]ve| have| had)?\s+(?:made|make|earned|kept|netted|profited|pulled in|brought in)\s+"
+    r"(?:over\s+|about\s+|like\s+|almost\s+)?(?:\$\s?\d|\d+(?:\.\d+)?\s*(?:million|billion|k\b|m\b))|"
+    r"\b(?:my|our)\s+(?:net worth|portfolio)\s+(?:is|was)\s+(?:worth\s+)?(?:over\s+)?\$\s?\d|"
+    r"\b(?:i|we)\s+(?:bought|own)\s+(?:\w+\s+){0,3}(?:lamborghini|lambo|ferrari|rolls royce|yacht|mansion|houses)",
+    re.IGNORECASE,
+)
+
+DRY_EXPLAINER_RE = re.compile(
+    r"\b(?:the way (?:\w+\s+){1,3}works is|how (?:\w+\s+){1,3}works is|let me explain how|"
+    r"basically,? the way|is defined as|refers to the|in simple terms|to put it simply|"
+    r"there are (?:three|3|four|4|two|2) (?:types|kinds|ways|steps)|step one|first step is)",
     re.IGNORECASE,
 )
 
@@ -254,6 +282,20 @@ def _check_deterministic_penalties(
         reason = f"dry news/promo summary ('{m_dry.group(0)}')" if m_dry else "flat dry summary"
         penalties.append(PenaltyItem("flat_dry_summary", 10.0, reason))
 
+    has_confession = bool(RAW_CONFESSION_RE.search(text)) or bool(EMOTIONAL_STORY_RE.search(text))
+    m_flex = MONEY_FLEX_RE.search(text)
+    if (m_flex and not has_confession) or flags.get("money_flex_without_vulnerability"):
+        reason = (
+            f"money flex with no vulnerability or personal cost ('{m_flex.group(0)}')"
+            if m_flex else "money flex without vulnerability"
+        )
+        penalties.append(PenaltyItem("money_flex_without_vulnerability", 8.0, reason))
+
+    m_expl = DRY_EXPLAINER_RE.search(text)
+    if (m_expl and not has_confession and not has_real_story) or flags.get("dry_explainer"):
+        reason = f"dry explainer with no human stakes ('{m_expl.group(0)}')" if m_expl else "dry explainer"
+        penalties.append(PenaltyItem("dry_explainer", 8.0, reason))
+
     return penalties
 
 
@@ -280,10 +322,14 @@ def score_moment_editorial(
     has_story_arc = bool(STORY_ARC_RE.search(text))
     ends_cleanly = text.endswith((".", "?", "!", '"', "”")) and not bool(TRAILING_TRANSITION_PENALTY_RE.search(text[-120:] if len(text) > 120 else text))
     starts_strong = bool(opening) and not WEAK_OPENING_RE.search(opening)
+    raw_confession = bool(RAW_CONFESSION_RE.search(text))
 
     emo_crit = "emotional moments" in crit_lower or "personal stories" in crit_lower
-    emo_boost = (0.45 if has_emotional_story else 0.0) + (0.35 if emo_crit else 0.0) + (0.2 if (has_emotional_story and has_story_arc) else 0.0)
-    story_boost = (0.45 if has_story_arc else 0.0) + (0.35 if ("personal stories" in crit_lower or "emotional moments" in crit_lower) else 0.0) + (0.35 if len(text.split()) >= 45 else 0.0)
+    # Reward raw confessions only when the model's own scores are already strong (>= 8.5), so the
+    # calibrated 7/7/7 and 8/8/8 scale (which must stay under the 80 bar) is unchanged.
+    confession_boost = 0.9 if (raw_confession and min(standalone_score, hook_score) >= 8.5) else 0.0
+    emo_boost = confession_boost + (0.45 if has_emotional_story else 0.0) + (0.35 if emo_crit else 0.0) + (0.2 if (has_emotional_story and has_story_arc) else 0.0)
+    story_boost = confession_boost * 0.6 + (0.45 if has_story_arc else 0.0) + (0.35 if ("personal stories" in crit_lower or "emotional moments" in crit_lower) else 0.0) + (0.35 if len(text.split()) >= 45 else 0.0)
 
     breakdown: Dict[str, float] = {
         "hook_strength": _clamp10(ov.get("hook_strength", hook_score)),

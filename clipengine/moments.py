@@ -306,7 +306,19 @@ def _is_weak_opening_sentence(sent: Sequence[WordToken], main_speaker: str) -> b
         return True
     if len(toks) <= 3 and text.endswith("?"):
         return True
+    if _THROAT_CLEARING_RE.search(text):
+        return True
     return False
+
+
+# Throat-clearing / rambling lead-ins that waste the first 3 seconds of a clip.
+_THROAT_CLEARING_RE = re.compile(
+    r"^(?:(?:um+|uh+)[,.\s]+)*(?:so\s+basically|basically|i mean|you know what|you know,|let me tell you|"
+    r"let me say this|i'll say this|i will say this|here's the thing|here is the thing|to be honest|"
+    r"honestly speaking|i guess what i|what i would say is|i would say that|it's like,|okay so|ok so|"
+    r"alright so|well,? i think|so,? yeah)\b",
+    re.IGNORECASE,
+)
 
 
 _TRAILING_FILLER_WORDS = _FILLER_WORDS | {
@@ -447,6 +459,15 @@ def _build_detection_prompts(
         "- Complete narrative arc: clean curiosity-creating opening (never mid-sentence or boring host setup) -> "
         "rising human tension, conflict, or vivid detail -> emotional punchline, reveal, or mic-drop ending "
         "(NEVER cut off right before the payoff!).\n\n"
+        "PERFORMANCE CALIBRATION (from real @pengs_love results):\n"
+        "- SCORE HIGHEST (standalone/hook/shareability 9-10, so the clip lands 85-100): raw, unfiltered personal, human, or financial "
+        "confessions where the speaker admits something that cost them — addiction, shame, regret, feeling worthless, losing money, "
+        "a breakdown, a sacrifice, hidden grief — with a real stake or cost on screen (e.g. admitting heavy Adderall use and that "
+        "everything built feels worthless).\n"
+        "- SCORE BELOW 8.0 (so it falls under the 80/100 bar): dry explainers or lectures, generic 'I made $XM' / 'I kept $XM' money flexes "
+        "with no vulnerability or personal cost, and moments that start with weak rambling, throat-clearing, or host setup.\n"
+        "- FIRST 3 SECONDS: every selected clip must open directly on a curiosity-creating or emotionally loaded statement. "
+        "Start segment_start_id on that statement itself — no throat-clearing, no 'so basically', no intro filler, no question setup.\n\n"
         "REJECT / DEMOTE (skip or score below 7.0):\n"
         "- Generic self-help, motivational clichés, or business-bro advice ('work hard', 'wake up at 5am', 'consistency is key', 'here are 3 tips').\n"
         "- Dry news summaries, surface-level small talk, promo/sponsor plugs, or flat informational explanations with no human stakes, emotion, irony, or surprise.\n\n"
