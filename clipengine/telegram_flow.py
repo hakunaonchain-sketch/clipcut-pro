@@ -24,7 +24,7 @@ from .captions import (
 from .cutter import compute_safe_boundaries, render_final_export, render_preview
 from .digest import DigestSettingsStore, run_daily_digest
 from .ingest import SOURCE_LABELS, classify_text_url, extract_first_url, ingest_source
-from .moments import Moment, detect_moments
+from .moments import Moment, detect_moments, get_last_detection_stats
 from .ranking import (
     filter_qualifying_moments,
     format_no_qualifying_message,
@@ -417,9 +417,24 @@ class ClipEngineTelegramController:
             best = max((m.editorial_score for m in moments), default=None)
             moments, _dropped = filter_qualifying_moments(moments, threshold=bar)
             if not moments:
+                stats = get_last_detection_stats()
+                failed_parts = int(stats.get("chunks_failed") or 0)
+                total_parts = int(stats.get("chunks_total") or 0)
+                if failed_parts > 0:
+                    # Parts of the video were never analysed by the AI (rate limit / invalid fallback answer).
+                    # Say so, instead of implying the content itself failed the score bar.
+                    backup = " The backup scorer checked those parts instead." if stats.get("heuristic_used") else ""
+                    reason = "The AI limit was hit" if stats.get("rate_limited") else "The AI could not analyse part of this video"
+                    msg = (
+                        f"Job {job.job_id}: {reason}, so {failed_parts} of {total_parts} parts of this video "
+                        f"were not analysed by the AI.{backup} "
+                        + format_no_qualifying_message(bar, best, found)
+                    )
+                else:
+                    msg = f"Job {job.job_id}: " + format_no_qualifying_message(bar, best, found)
                 self.tg.send_message(
                     chat_id,
-                    f"Job {job.job_id}: " + format_no_qualifying_message(bar, best, found)
+                    msg
                     + (" Use the button to send the top clip anyway." if found else ""),
                     reply_markup=(
                         {"inline_keyboard": [[{"text": "Send top clip anyway", "callback_data": f"ce:sendtop:{job.job_id}"}]]}

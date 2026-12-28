@@ -13,7 +13,7 @@ import json
 import os
 import re
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 import requests
 
@@ -107,6 +107,9 @@ def _parse_json_object(raw: str) -> dict:
             parsed = json.loads(cleaned[first : last + 1])
         else:
             raise
+    if isinstance(parsed, list) and parsed and all(isinstance(x, dict) for x in parsed):
+        # Some fallback models return the moments as a bare JSON array instead of {"moments": [...]}.
+        return {"moments": parsed}
     if not isinstance(parsed, dict):
         raise ValueError("LLM returned non-object JSON")
     return parsed
@@ -279,6 +282,7 @@ def _run_provider_pass(
     temperature: float,
     timeout: int,
     errors: list[str],
+    validator: Optional[Callable[[dict], bool]] = None,
 ) -> Optional[dict]:
     now = time.monotonic()
     if groq_key:
@@ -289,6 +293,10 @@ def _run_provider_pass(
             parsed, err, should_fallback = _call_groq_single(
                 groq_key, mdl, system_prompt, user_prompt, temperature, timeout
             )
+            if parsed is not None and validator is not None and not validator(parsed):
+                errors.append(f"Groq ({mdl}) returned an empty or invalid response")
+                parsed = None
+                continue
             if parsed is not None:
                 return parsed
             if err:
@@ -304,6 +312,10 @@ def _run_provider_pass(
             parsed, err, should_fallback = _call_gemini_single(
                 gemini_key, mdl, system_prompt, user_prompt, temperature, timeout
             )
+            if parsed is not None and validator is not None and not validator(parsed):
+                errors.append(f"Gemini ({mdl}) returned an empty or invalid response")
+                parsed = None
+                continue
             if parsed is not None:
                 return parsed
             if err:
@@ -320,15 +332,21 @@ def call_llm_json(
     model: Optional[str] = None,
     temperature: float = 0.2,
     timeout: int = 120,
+    validator: Optional[Callable[[dict], bool]] = None,
 ) -> dict:
-    """Call Groq models with automatic 429/413/5xx rotation & retry, falling back to Gemini."""
+    """Call Groq models with automatic 429/413/5xx rotation & retry, falling back to Gemini.
+
+    validator: optional check on a parsed response. When it returns False (e.g. an empty {} from a
+    fallback model), that model is treated as failed and the next model is tried. Default None keeps
+    the previous behaviour for every other caller.
+    """
     groq_key = (os.environ.get("GROQ_API_KEY") or "").strip()
     gemini_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if not groq_key and not gemini_key:
         raise RuntimeError("GROQ_API_KEY or GEMINI_API_KEY is required for LLM processing.")
 
     errors: list[str] = []
-    res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors)
+    res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors, validator)
     if res is not None:
         return res
 
@@ -348,7 +366,7 @@ def call_llm_json(
         ]
     if short_waits:
         time.sleep(min(min(short_waits) + 0.5, _SHORT_WAIT_MAX_S + 0.5))
-        res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors)
+        res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors, validator)
         if res is not None:
             return res
 

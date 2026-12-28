@@ -3,6 +3,7 @@ and 0-100 Editorial Ranking Integration."""
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import json
@@ -434,9 +435,31 @@ def tighten_moment_opening(
 from clipengine.llm import DEFAULT_GROQ_MODELS as DEFAULT_GROQ_LLM_MODELS, call_llm_json
 
 
+def detection_response_is_valid(parsed: object) -> bool:
+    """A usable detection answer is {"moments": [...]} (possibly empty) or a bare list of moment objects.
+
+    An empty object {} or a list of bare segment ids is a malformed answer from a fallback model.
+    """
+    if isinstance(parsed, list):
+        return all(isinstance(x, dict) for x in parsed)
+    if not isinstance(parsed, dict) or "moments" not in parsed:
+        return False
+    items = parsed.get("moments")
+    if not isinstance(items, list):
+        return False
+    return not (items and not any(isinstance(x, dict) for x in items))
+
+
 def _call_groq_json(system_prompt: str, user_prompt: str, model: Optional[str] = None) -> dict:
-    parsed = call_llm_json(system_prompt, user_prompt, model=model, temperature=0.1, timeout=120)
-    return parsed if isinstance(parsed, dict) else {"moments": []}
+    parsed = call_llm_json(
+        system_prompt,
+        user_prompt,
+        model=model,
+        temperature=0.1,
+        timeout=120,
+        validator=detection_response_is_valid,
+    )
+    return parsed if isinstance(parsed, (dict, list)) else {"moments": []}
 
 
 def _build_detection_prompts(
@@ -752,6 +775,46 @@ def _dedupe_overlapping(moments: List[Moment], max_overlap_ratio: float = 0.35) 
     return kept
 
 
+def _heuristic_moments_for_chunks(
+    transcript: TranscriptResult,
+    chunks: Sequence[Sequence[Segment]],
+    **kwargs,
+) -> List[Moment]:
+    """Run the local heuristic finder only on transcript parts whose LLM detection failed."""
+    seg_ids = {s.id for chunk in chunks for s in chunk}
+    if not seg_ids:
+        return []
+    segs = [s for s in transcript.segments if s.id in seg_ids]
+    if not segs:
+        return []
+    w_lo = min(s.word_start_id for s in segs)
+    w_hi = max(s.word_end_id for s in segs)
+    words = [w for w in transcript.words if w_lo <= w.id <= w_hi]
+    sub = TranscriptResult(
+        words=words,
+        segments=segs,
+        engine=transcript.engine,
+        language=transcript.language,
+        full_text=" ".join(w.word for w in words),
+    )
+    try:
+        return _heuristic_detect_moments(sub, **kwargs)
+    except Exception:
+        return []
+
+
+_DETECTION_STATS = threading.local()
+
+
+def get_last_detection_stats() -> Dict[str, object]:
+    """Detection stats for the most recent detect_moments() call on this thread."""
+    return dict(getattr(_DETECTION_STATS, "value", {}) or {})
+
+
+def _set_detection_stats(**kw) -> None:
+    _DETECTION_STATS.value = kw
+
+
 def detect_moments(
     transcript: TranscriptResult,
     title: str = "",
@@ -763,6 +826,7 @@ def detect_moments(
     min_composite_score: float = 7.0,
     llm_caller: Optional[Callable[[str, str], dict]] = None,
 ) -> List[Moment]:
+    _set_detection_stats(chunks_total=0, chunks_failed=0, rate_limited=False, heuristic_used=False)
     if not transcript.segments:
         return []
 
@@ -773,10 +837,21 @@ def detect_moments(
     raw_candidates: List[dict] = []
 
     def _extract_moments_list(res_obj: object) -> List[dict]:
+        if isinstance(res_obj, list) and all(isinstance(x, dict) for x in res_obj):
+            return list(res_obj)
         if not isinstance(res_obj, dict):
-            return []
+            raise ValueError("moment detection returned a non-object response")
+        if "moments" not in res_obj:
+            # An empty object ({}) is a malformed answer, not "no moments here".
+            # Treat it as a failed chunk so it can be recovered instead of silently skipped.
+            raise ValueError("moment detection response has no 'moments' key")
         items = res_obj.get("moments")
-        return items if isinstance(items, list) else []
+        if not isinstance(items, list):
+            raise ValueError("moment detection 'moments' is not a list")
+        dicts = [x for x in items if isinstance(x, dict)]
+        if items and not dicts:
+            raise ValueError("moment detection returned segment ids instead of moment objects")
+        return dicts
 
     # Respect Groq's 7,000 ITPM limit on smaller/fallback models by capping each
     # prompt chunk to ~11,000 transcript characters (~3,200 tokens + ~800 system tokens).
@@ -805,6 +880,7 @@ def detect_moments(
         idx = max(idx + 1, j - overlap)
 
     all_llm_failed: Optional[Exception] = None
+    partial_heuristic_chunks: List[List[Segment]] = []
     if len(chunks) == 1:
         sys_p, usr_p = _build_detection_prompts(chunks[0], title=title, channel=channel, max_candidates=max_moments)
         try:
@@ -828,20 +904,42 @@ def detect_moments(
                 outcomes = list(ex.map(_one, chunks))
         else:
             outcomes = [_one(c) for c in chunks]
-        for items, exc in outcomes:
+        failed_chunks: List[List[Segment]] = []
+        for chunk, (items, exc) in zip(chunks, outcomes):
             if exc is None:
                 raw_candidates.extend(items)
                 succeeded_chunks += 1
             else:
                 chunk_errors.append(exc)
+                failed_chunks.append(chunk)
         if succeeded_chunks == 0 and chunk_errors:
             all_llm_failed = chunk_errors[-1]
+        elif failed_chunks:
+            # Some transcript parts were never analysed by an LLM (rate limit / malformed answer).
+            # Previously those parts were silently dropped, so strong moments there were never scored.
+            print(
+                f"[moments] {len(failed_chunks)}/{len(chunks)} transcript chunks failed LLM detection "
+                f"({str(chunk_errors[-1])[:160]}); scoring those parts with the local heuristic finder.",
+                flush=True,
+            )
+            partial_heuristic_chunks = failed_chunks
+
+    def _rate_limited(errs) -> bool:
+        txt = " ".join(str(e) for e in errs).lower()
+        return any(k in txt for k in ("429", "rate limit", "rate-limit", "cooldown", "invalid response", "no 'moments' key", "non-object response"))
 
     if all_llm_failed is not None:
         print(
             f"[moments] All LLM providers failed/rate-limited ({str(all_llm_failed)[:180]}); "
             "falling back to local heuristic moment finder.",
             flush=True,
+        )
+        _errs = chunk_errors if len(chunks) > 1 else [all_llm_failed]
+        _set_detection_stats(
+            chunks_total=len(chunks),
+            chunks_failed=len(chunks),
+            rate_limited=_rate_limited(_errs),
+            heuristic_used=True,
         )
         return _heuristic_detect_moments(
             transcript,
@@ -877,5 +975,29 @@ def detect_moments(
         except Exception:
             tightened.append(m)
     validated = [m for m in tightened if (m.verbatim_transcript or "").strip()]
+    if partial_heuristic_chunks:
+        validated.extend(
+            _heuristic_moments_for_chunks(
+                transcript,
+                partial_heuristic_chunks,
+                max_moments=max_moments,
+                min_duration_s=min_duration_s,
+                max_duration_s=max_duration_s,
+                min_standalone_score=min_standalone_score,
+                min_composite_score=min_composite_score,
+            )
+        )
+    failed_n = len(chunks) if all_llm_failed is not None else len(partial_heuristic_chunks)
+    errs = []
+    if len(chunks) > 1:
+        errs = list(chunk_errors)
+    elif all_llm_failed is not None:
+        errs = [all_llm_failed]
+    _set_detection_stats(
+        chunks_total=len(chunks),
+        chunks_failed=failed_n,
+        rate_limited=_rate_limited(errs) if failed_n else False,
+        heuristic_used=bool(failed_n),
+    )
     deduped = _dedupe_overlapping(validated)
     return rank_top_moments(deduped, top_n=min(10, max_moments))
