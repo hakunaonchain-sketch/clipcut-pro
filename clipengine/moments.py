@@ -775,34 +775,6 @@ def _dedupe_overlapping(moments: List[Moment], max_overlap_ratio: float = 0.35) 
     return kept
 
 
-def _heuristic_moments_for_chunks(
-    transcript: TranscriptResult,
-    chunks: Sequence[Sequence[Segment]],
-    **kwargs,
-) -> List[Moment]:
-    """Run the local heuristic finder only on transcript parts whose LLM detection failed."""
-    seg_ids = {s.id for chunk in chunks for s in chunk}
-    if not seg_ids:
-        return []
-    segs = [s for s in transcript.segments if s.id in seg_ids]
-    if not segs:
-        return []
-    w_lo = min(s.word_start_id for s in segs)
-    w_hi = max(s.word_end_id for s in segs)
-    words = [w for w in transcript.words if w_lo <= w.id <= w_hi]
-    sub = TranscriptResult(
-        words=words,
-        segments=segs,
-        engine=transcript.engine,
-        language=transcript.language,
-        full_text=" ".join(w.word for w in words),
-    )
-    try:
-        return _heuristic_detect_moments(sub, **kwargs)
-    except Exception:
-        return []
-
-
 _DETECTION_STATS = threading.local()
 
 
@@ -813,6 +785,53 @@ def get_last_detection_stats() -> Dict[str, object]:
 
 def _set_detection_stats(**kw) -> None:
     _DETECTION_STATS.value = kw
+
+
+_SECRET_PATTERNS = (
+    re.compile(r'(key=)[^\s&]+', re.I),
+    re.compile(r'(bearer\s+)\S+', re.I),
+    re.compile(r"\b(gsk_|AIza)[A-Za-z0-9_\-]{8,}"),
+)
+
+
+def _safe_reason(exc: object, limit: int = 140) -> str:
+    """Short, single-line failure reason with anything that looks like a key removed."""
+    txt = " ".join(str(exc).split())
+    for pat in _SECRET_PATTERNS:
+        txt = pat.sub(lambda m: (m.group(1) if m.lastindex else "") + "[redacted]", txt)
+    return txt[:limit]
+
+
+def _log_detection_summary(
+    total: int,
+    failed_n: int,
+    recovered: int,
+    partial_failed: List[tuple],
+    chunk_errors: List[Exception],
+    all_llm_failed: Optional[Exception],
+    ranked: List[Moment],
+) -> None:
+    """Two short job-log lines: per-part detection outcome, and each candidate's score."""
+    try:
+        if all_llm_failed is not None:
+            errs = chunk_errors if chunk_errors else [all_llm_failed]
+            reasons = "; ".join(dict.fromkeys(_safe_reason(e) for e in errs))
+            parts = f"all {total} part(s) failed AI detection (backup scorer used): {reasons}"
+        elif partial_failed:
+            reasons = "; ".join(f"part {n}: {_safe_reason(e)}" for n, e in partial_failed)
+            parts = (
+                f"{failed_n}/{total} part(s) not analysed by the AI after a retry"
+                f" ({recovered} recovered on retry): {reasons}"
+            )
+        else:
+            parts = f"all {total} part(s) analysed by the AI" + (f" ({recovered} recovered on retry)" if recovered else "")
+        print(f"[moments] detection: {parts}", flush=True)
+        scores = ", ".join(
+            f"{m.start_ts}-{m.end_ts} {float(getattr(m, 'editorial_score', 0.0) or 0.0):.1f}" for m in ranked
+        )
+        print(f"[moments] candidate scores ({len(ranked)}): {scores or 'none'}", flush=True)
+    except Exception:
+        pass
 
 
 def detect_moments(
@@ -826,7 +845,7 @@ def detect_moments(
     min_composite_score: float = 7.0,
     llm_caller: Optional[Callable[[str, str], dict]] = None,
 ) -> List[Moment]:
-    _set_detection_stats(chunks_total=0, chunks_failed=0, rate_limited=False, heuristic_used=False)
+    _set_detection_stats(chunks_total=0, chunks_failed=0, rate_limited=False, heuristic_used=False, chunks_recovered=0)
     if not transcript.segments:
         return []
 
@@ -880,7 +899,9 @@ def detect_moments(
         idx = max(idx + 1, j - overlap)
 
     all_llm_failed: Optional[Exception] = None
-    partial_heuristic_chunks: List[List[Segment]] = []
+    partial_failed: List[tuple] = []  # (chunk_number, last error) for parts no model could analyse
+    chunk_errors: List[Exception] = []
+    recovered_chunks = 0
     if len(chunks) == 1:
         sys_p, usr_p = _build_detection_prompts(chunks[0], title=title, channel=channel, max_candidates=max_moments)
         try:
@@ -904,25 +925,32 @@ def detect_moments(
                 outcomes = list(ex.map(_one, chunks))
         else:
             outcomes = [_one(c) for c in chunks]
-        failed_chunks: List[List[Segment]] = []
-        for chunk, (items, exc) in zip(chunks, outcomes):
+        failed: List[tuple] = []
+        for n, (chunk, (items, exc)) in enumerate(zip(chunks, outcomes), start=1):
             if exc is None:
                 raw_candidates.extend(items)
                 succeeded_chunks += 1
             else:
                 chunk_errors.append(exc)
-                failed_chunks.append(chunk)
+                failed.append((n, chunk, exc))
         if succeeded_chunks == 0 and chunk_errors:
             all_llm_failed = chunk_errors[-1]
-        elif failed_chunks:
-            # Some transcript parts were never analysed by an LLM (rate limit / malformed answer).
-            # Previously those parts were silently dropped, so strong moments there were never scored.
-            print(
-                f"[moments] {len(failed_chunks)}/{len(chunks)} transcript chunks failed LLM detection "
-                f"({str(chunk_errors[-1])[:160]}); scoring those parts with the local heuristic finder.",
-                flush=True,
-            )
-            partial_heuristic_chunks = failed_chunks
+        elif failed:
+            # Some transcript parts were not analysed (rate limit / malformed answer).
+            # Recovery: ask again, so the full model chain (every Groq model, then Gemini) is tried
+            # once more for just those parts. Parts that still fail are skipped and counted in the
+            # "parts not analysed" message. The local heuristic is NOT used for partial failures,
+            # because its scores can push plain banter over the qualifying bar.
+            still_failed: List[tuple] = []
+            for n, chunk, exc in failed:
+                items, exc2 = _one(chunk)
+                if exc2 is None:
+                    raw_candidates.extend(items)
+                    succeeded_chunks += 1
+                    recovered_chunks += 1
+                else:
+                    still_failed.append((n, exc2))
+            partial_failed = still_failed
 
     def _rate_limited(errs) -> bool:
         txt = " ".join(str(e) for e in errs).lower()
@@ -941,7 +969,7 @@ def detect_moments(
             rate_limited=_rate_limited(_errs),
             heuristic_used=True,
         )
-        return _heuristic_detect_moments(
+        fallback = _heuristic_detect_moments(
             transcript,
             max_moments=max_moments,
             min_duration_s=min_duration_s,
@@ -949,6 +977,8 @@ def detect_moments(
             min_standalone_score=min_standalone_score,
             min_composite_score=min_composite_score,
         )
+        _log_detection_summary(len(chunks), len(chunks), 0, [], _errs, all_llm_failed, fallback)
+        return fallback
 
     validated: List[Moment] = []
     for cand in raw_candidates:
@@ -975,19 +1005,7 @@ def detect_moments(
         except Exception:
             tightened.append(m)
     validated = [m for m in tightened if (m.verbatim_transcript or "").strip()]
-    if partial_heuristic_chunks:
-        validated.extend(
-            _heuristic_moments_for_chunks(
-                transcript,
-                partial_heuristic_chunks,
-                max_moments=max_moments,
-                min_duration_s=min_duration_s,
-                max_duration_s=max_duration_s,
-                min_standalone_score=min_standalone_score,
-                min_composite_score=min_composite_score,
-            )
-        )
-    failed_n = len(chunks) if all_llm_failed is not None else len(partial_heuristic_chunks)
+    failed_n = len(chunks) if all_llm_failed is not None else len(partial_failed)
     errs = []
     if len(chunks) > 1:
         errs = list(chunk_errors)
@@ -997,7 +1015,10 @@ def detect_moments(
         chunks_total=len(chunks),
         chunks_failed=failed_n,
         rate_limited=_rate_limited(errs) if failed_n else False,
-        heuristic_used=bool(failed_n),
+        heuristic_used=all_llm_failed is not None,
+        chunks_recovered=recovered_chunks,
     )
     deduped = _dedupe_overlapping(validated)
-    return rank_top_moments(deduped, top_n=min(10, max_moments))
+    ranked = rank_top_moments(deduped, top_n=min(10, max_moments))
+    _log_detection_summary(len(chunks), failed_n, recovered_chunks, partial_failed, chunk_errors, all_llm_failed, ranked)
+    return ranked
