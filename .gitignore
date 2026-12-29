@@ -9,3 +9,4 @@ selftest-work/
 jobs.json
 selftest-out/
 store/
+.store-base/

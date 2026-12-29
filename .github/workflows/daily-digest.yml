@@ -43,21 +43,10 @@ jobs:
           pip install -q -r requirements.txt
       - name: Decrypt clipengine SQLite store (if present)
         run: python3 -m clipengine.db_crypto decrypt store/clipengine.sqlite.enc
+      - name: Snapshot store state at job start (for merge on save)
+        run: python3 -m clipengine.store_sync snapshot
       - name: Run Daily Clipping Digest (strictly human approval, zero auto-publish)
         run: python3 -m clipengine.digest
       - name: Persist SQLite state (data branch)
         if: always()
-        run: |
-          [ -f store/clipengine.sqlite ] || exit 0
-          python3 -m clipengine.db_crypto encrypt store/clipengine.sqlite --remove-plain --require-key
-          cd store
-          rm -f clipengine.sqlite clipengine.sqlite-wal clipengine.sqlite-shm
-          if [ ! -d .git ] && [ ! -f .git ]; then
-            git init -q -b data
-            git remote add origin "$(git -C .. remote get-url origin)"
-            git -C .. config --get http.https://github.com/.extraheader >/dev/null && git config http.https://github.com/.extraheader "$(git -C .. config --get http.https://github.com/.extraheader)" || true
-          fi
-          git rm -f --ignore-unmatch clipengine.sqlite 2>/dev/null || true
-          git add clipengine.sqlite.enc
-          git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "daily digest state update" || exit 0
-          git push -q origin HEAD:data || { git pull --rebase -q origin data && git push -q origin HEAD:data; }
+        run: python3 -m clipengine.store_sync save --message "daily digest state update" --encrypt-sqlite --prefer theirs
