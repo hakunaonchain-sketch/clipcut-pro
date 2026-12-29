@@ -100,6 +100,11 @@ def poll() -> None:
     ctrl = ClipEngineTelegramController(tg, max_workers=int(os.environ.get("MAX_CONCURRENT_JOBS", "1")))
     print("clipengine poller started", flush=True)
     try:
+        from .telegram_flow import BOT_COMMAND_MENU
+        tg.api("setMyCommands", commands=BOT_COMMAND_MENU)
+    except Exception as e:
+        print("command menu update skipped:", str(e)[:120], flush=True)
+    try:
         while True:
             el = (time.time() - t0) / 60
             if el > hard or el > minutes:

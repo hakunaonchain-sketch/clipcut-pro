@@ -58,21 +58,14 @@ jobs:
           wait $PIP
       - name: Decrypt clipengine SQLite store (if present)
         run: python3 -m clipengine.db_crypto decrypt store/clipengine.sqlite.enc
+      - name: Snapshot store state at job start (for merge on save)
+        run: python3 -m clipengine.store_sync snapshot
       - name: Poll Telegram and clip
         run: python -m clipengine.bot poll
       - name: Save encrypted store
         if: always()
-        run: |
-          if [ -f store/clipengine.sqlite ]; then
-            python3 -m clipengine.db_crypto encrypt store/clipengine.sqlite --remove-plain --require-key
-          fi
-          cd store
-          rm -f clipengine.sqlite clipengine.sqlite-wal clipengine.sqlite-shm
-          [ -f store.json.enc ] || [ -f clipengine.sqlite.enc ] || exit 0
-          if [ ! -d .git ] && [ ! -f .git ]; then git init -q -b data && git remote add origin "$(git -C .. remote get-url origin)"; git -C .. config --get http.https://github.com/.extraheader >/dev/null && git config http.https://github.com/.extraheader "$(git -C .. config --get http.https://github.com/.extraheader)"; fi
-          git rm -f --ignore-unmatch clipengine.sqlite 2>/dev/null || true
-          git add -A && (git -c user.name="ClipCut Pro" -c user.email="hakunaonchain-sketch@users.noreply.github.com" commit -q -m "store update" || exit 0)
-          git push -q origin HEAD:data
+        # encrypts clipengine.sqlite.enc and commits it with store.json.enc, merging if another job saved first
+        run: python3 -m clipengine.store_sync save --message "store update" --encrypt-sqlite
       - name: Hand over to the next poller
         if: always() && github.ref == 'refs/heads/main'
         env: { GH_TOKEN: "${{ github.token }}" }

@@ -56,11 +56,19 @@ CLIP_COMMANDS = (
     "/clip", "/queue", "/editsubs", "/editcaption", "/captionpack", "/reghook", "/shortscopy",
     "/sources", "/addsource", "/removesource", "/prioritize", "/prioritizesource", "/checksources",
     "/digest", "/setdigest", "/settings", "/setlimit", "/setfreq",
+    "/oldinterview",
 )
+
+BOT_COMMAND_MENU = [
+    {"command": "oldinterview", "description": "Find an old interview story to clip (optionally: /oldinterview Mark Cuban)"},
+    {"command": "help", "description": "How to use ClipCut Pro"},
+    {"command": "queue", "description": "View clip jobs"},
+    {"command": "status", "description": "What is queued or running"},
+]
 
 TG_DOWNLOAD_LIMIT = 20 * 1024 * 1024
 
-HELP_TEXT = "ClipCut Pro: automated podcast / interview clipping.\n\nSend me a video and I'll find the best standalone moments, rank them 0-100, and send previews, exports and captions. You can simply paste or upload, no command needed:\n- a YouTube link\n- an X / Twitter post link\n- a Google Drive link (sharing set to 'Anyone with the link')\n- a video file (up to 20 MB; bigger files: send a Google Drive link)\n\n/clip <url>  same as pasting the link\n/queue  view clip jobs\n/status  what is queued or running\n/cancel [job_id]  cancel queued (not yet started) jobs\n/editsubs <job_id> <moment_idx> <text>  edit subtitle cues\n/editcaption <job_id> <moment_idx> <text>  edit the active X caption\n/captionpack <job_id> <moment_idx>  Full 6-variant Caption Intelligence Pack\n/reghook <job_id> <moment_idx>  Regenerate a stronger X hook (keeps original transcript unchanged)\n/shortscopy <job_id> <moment_idx>  TikTok & YouTube Shorts copy\n/sources, /addsource, /removesource, /prioritizesource, /checksources  monitored YouTube channels\n/digest, /settings, /setlimit <N>, /setfreq <hours>  daily clipping digest (human approval only)\n\nEach moment card has buttons: Preview Clip, Export 1080p Raw, Export + Subtitles, Edit/Remove Subtitles, Best X / Alt X / Short X / Caption Pack (6), Yonan / Katsu / Hybrid Style, Hook 1 / 2 / 3, Edit Caption, TikTok & Shorts Copy."
+HELP_TEXT = "ClipCut Pro: automated podcast / interview clipping.\n\nSend me a video and I'll find the best standalone moments, rank them 0-100, and send previews, exports and captions. You can simply paste or upload, no command needed:\n- a YouTube link\n- an X / Twitter post link\n- a Google Drive link (sharing set to 'Anyone with the link')\n- a video file (up to 20 MB; bigger files: send a Google Drive link)\n\n/clip <url>  same as pasting the link\n/queue  view clip jobs\n/status  what is queued or running\n/cancel [job_id]  cancel queued (not yet started) jobs\n/editsubs <job_id> <moment_idx> <text>  edit subtitle cues\n/editcaption <job_id> <moment_idx> <text>  edit the active X caption\n/captionpack <job_id> <moment_idx>  Full 6-variant Caption Intelligence Pack\n/reghook <job_id> <moment_idx>  Regenerate a stronger X hook (keeps original transcript unchanged)\n/shortscopy <job_id> <moment_idx>  TikTok & YouTube Shorts copy\n/sources, /addsource, /removesource, /prioritizesource, /checksources  monitored YouTube channels\n/digest, /settings, /setlimit <N>, /setfreq <hours>  daily clipping digest (human approval only)\n/oldinterview [name]  find an old interview (1+ year old) where a famous person tells a story of being fired, betrayed, cheated or shut out, and clip it\n\nEach moment card has buttons: Preview Clip, Export 1080p Raw, Export + Subtitles, Edit/Remove Subtitles, Best X / Alt X / Short X / Caption Pack (6), Yonan / Katsu / Hybrid Style, Hook 1 / 2 / 3, Edit Caption, TikTok & Shorts Copy."
 
 
 def _media_attachment(m: dict):
@@ -339,6 +347,85 @@ def _renumber_premium(entry: Dict[str, Any], n: int) -> None:
         prem["clip_number"] = n
 
 
+def _cut_old_interview_section(source_path, workdir, start: float, end: float):
+    """Cut [start, end] seconds out of a downloaded interview for an /oldinterview job."""
+    import subprocess
+    if end <= start:
+        return None
+    out = Path(workdir) / "old_interview_section.mp4"
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{max(0.0, start):.2f}", "-to", f"{end:.2f}", "-i", str(source_path),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "160k",
+        "-movflags", "+faststart", str(out),
+    ]
+    try:
+        subprocess.run(cmd, check=True, timeout=900)
+    except Exception:
+        return None
+    return out if out.exists() and out.stat().st_size > 0 else None
+
+
+def _old_interview_moments(moments, tx, focus, job_id):
+    from .moments import validate_and_build_moment, tighten_moment_opening, get_last_detection_stats
+    from .ranking import filter_qualifying_moments, min_qualifying_score
+
+    bar = min_qualifying_score()
+    stats = get_last_detection_stats()
+    if stats.get("heuristic_used"):
+        print(f"[oldinterview] job {job_id}: AI unavailable, ignoring backup scorer", flush=True)
+        moments = []
+    qualifying, _ = filter_qualifying_moments(moments, threshold=bar)
+    if qualifying:
+        return moments
+    try:
+        found_score = float(focus.get("score") or 0)
+        sec_start = float(focus["start"])
+        rel_s = float(focus["moment_start"]) - sec_start
+        rel_e = float(focus["moment_end"]) - sec_start
+    except (KeyError, TypeError, ValueError):
+        return moments
+    if found_score < bar or not tx.words:
+        return moments
+    inside = [w for w in tx.words if w.end >= rel_s - 1.0 and w.start <= rel_e + 1.0]
+    if len(inside) < 5:
+        return moments
+    try:
+        m = validate_and_build_moment(
+            {
+                "word_start_id": inside[0].id,
+                "word_end_id": inside[-1].id,
+                "standalone_score": 8.0,
+                "hook_score": 8.0,
+                "shareability_score": 8.0,
+                "why_interesting": str(focus.get("why") or "Old interview story that passed the clip score bar."),
+                "speaker": str(focus.get("person") or ""),
+            },
+            tx,
+            min_duration_s=15.0,
+            max_duration_s=180.0,
+        )
+        m = tighten_moment_opening(m, tx)
+    except Exception as exc:
+        print(f"[oldinterview] job {job_id}: could not rebuild found moment: {str(exc)[:160]}", flush=True)
+        return moments
+    # The finder scored this moment with the AI detector and it passed the bar. Keep that score only if
+    # this transcript still tells the conflict story; otherwise do not send it.
+    from .old_interview import moment_has_conflict
+    if not moment_has_conflict(m.verbatim_transcript or ""):
+        print(f"[oldinterview] job {job_id}: found moment no longer reads as a conflict story; not sent", flush=True)
+        return moments
+    m.editorial_score = round(found_score, 2)
+    print(
+        f"[oldinterview] job {job_id}: re-detection found no qualifying clip; found moment rescored "
+        f"{m.editorial_score:.1f} (finder {found_score:.1f}, bar {bar:g})",
+        flush=True,
+    )
+    if m.editorial_score < bar or not (m.verbatim_transcript or "").strip():
+        return moments
+    return [m]
+
+
 class ClipEngineTelegramController:
     def __init__(self, tg_mod: Any, db_path: Optional[Path] = None, max_workers: int = 1) -> None:
         self.tg = tg_mod
@@ -405,8 +492,23 @@ class ClipEngineTelegramController:
             src = str(dest)
 
         info = ingest_source(src, workdir, max_height=1080)
+        focus = (job.payload or {}).get("old_interview")
+        if focus:
+            # Old-interview jobs only: work on the found section of the interview, so a 1-3 hour
+            # upload is not transcribed in full. Normal link jobs never carry this payload.
+            section = _cut_old_interview_section(info.source_path, workdir, float(focus["start"]), float(focus["end"]))
+            if section is not None:
+                info.source_path = str(section)
+            else:
+                focus = None  # section cut failed: process the full video exactly like a normal link
         tx = transcribe_media(info.source_path, workdir)
         moments = detect_moments(tx, title=info.title, channel=info.channel, max_moments=10)
+        if focus:
+            # Old-interview jobs only. The finder already scored this exact moment with the same
+            # detector and it passed the bar. If re-detection of the short section finds nothing
+            # usable (or only the backup scorer answered), clip the found moment itself, but only
+            # if it still scores at or above the bar on this transcript. The bar is never lowered.
+            moments = _old_interview_moments(moments, tx, focus, job.job_id)
         if (job.payload or {}).get("qualifying_override"):
             # Owner pressed "Send top clip anyway": keep only the single best-scored moment.
             moments = sorted(moments, key=lambda m: m.editorial_score, reverse=True)[:1]
@@ -833,6 +935,45 @@ class ClipEngineTelegramController:
                 f"freq={cfg['monitor_frequency_hours']}h, max_videos={cfg['max_videos_per_digest']})... "
                 "You can keep sending commands while it runs.",
                 _do_digest,
+            )
+            return True
+
+        if cmd == "/oldinterview":
+            name = text[len(parts[0]):].strip()
+
+            def _do_old_interview() -> None:
+                from .old_interview import find_old_interview
+                res = find_old_interview(self.db_path, name)
+                self.tg.send_message(chat_id, res.message)
+                if not res.found or res.video is None:
+                    return
+                try:
+                    job = self.queue.enqueue(
+                        chat_id,
+                        res.video.url,
+                        source_type="youtube",
+                        payload={
+                            "old_interview": {
+                                "video_id": res.video.video_id,
+                                "start": round(max(0.0, res.start - 5.0), 2),
+                                "end": round(res.end + 5.0, 2),
+                                "moment_start": round(res.start, 2),
+                                "moment_end": round(res.end, 2),
+                                "score": round(res.score, 2),
+                                "person": res.person,
+                            }
+                        },
+                    )
+                except RuntimeError as exc:
+                    self.tg.send_message(chat_id, str(exc))
+                    return
+                self.tg.send_message(chat_id, f"Queued clip job {job.job_id} for that old interview moment.")
+
+            self._submit_background_task(
+                "oldinterview",
+                chat_id,
+                "Looking for an old interview" + (f" with {name}" if name else "") + "... I'll reply when I find one.",
+                _do_old_interview,
             )
             return True
 
