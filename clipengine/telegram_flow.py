@@ -366,64 +366,83 @@ def _cut_old_interview_section(source_path, workdir, start: float, end: float):
     return out if out.exists() and out.stat().st_size > 0 else None
 
 
-def _old_interview_moments(moments, tx, focus, job_id):
-    from .moments import validate_and_build_moment, tighten_moment_opening, get_last_detection_stats
+def _old_interview_moments(
+    moments,
+    tx,
+    focus,
+    job_id,
+    *,
+    title: str = "",
+    channel: str = "",
+    verify_fn=None,
+):
+    """Strict gate for /oldinterview clips.
+
+    Returns (qualifying_moments, ai_unavailable).
+    - Never uses the local backup scorer.
+    - Never carries over the finder's score when the final cut has different words/length.
+    - Only passes a clip whose EXACT final words (final start/end, strictly under 60 s)
+      score >= 80 from the AI detector AND tell a specific conflict incident where another
+      party did something to the speaker with a clear outcome.
+    """
+    from .moments import get_last_detection_stats
+    from .old_interview import (
+        AIRateLimitError,
+        MAX_CLIP_DURATION_S,
+        has_specific_incident_signals,
+        verify_old_interview_story,
+    )
     from .ranking import filter_qualifying_moments, min_qualifying_score
 
     bar = min_qualifying_score()
     stats = get_last_detection_stats()
     if stats.get("heuristic_used"):
         print(f"[oldinterview] job {job_id}: AI unavailable, ignoring backup scorer", flush=True)
-        moments = []
+        return [], True
+    if stats.get("rate_limited") and not moments:
+        print(f"[oldinterview] job {job_id}: AI rate-limited during detection", flush=True)
+        return [], True
+
     qualifying, _ = filter_qualifying_moments(moments, threshold=bar)
-    if qualifying:
-        return moments
-    try:
-        found_score = float(focus.get("score") or 0)
-        sec_start = float(focus["start"])
-        rel_s = float(focus["moment_start"]) - sec_start
-        rel_e = float(focus["moment_end"]) - sec_start
-    except (KeyError, TypeError, ValueError):
-        return moments
-    if found_score < bar or not tx.words:
-        return moments
-    inside = [w for w in tx.words if w.end >= rel_s - 1.0 and w.start <= rel_e + 1.0]
-    if len(inside) < 5:
-        return moments
-    try:
-        m = validate_and_build_moment(
-            {
-                "word_start_id": inside[0].id,
-                "word_end_id": inside[-1].id,
-                "standalone_score": 8.0,
-                "hook_score": 8.0,
-                "shareability_score": 8.0,
-                "why_interesting": str(focus.get("why") or "Old interview story that passed the clip score bar."),
-                "speaker": str(focus.get("person") or ""),
-            },
-            tx,
-            min_duration_s=15.0,
-            max_duration_s=180.0,
+    if not qualifying:
+        print(
+            f"[oldinterview] job {job_id}: no final clip passed {bar:g}/100 on audio transcript; not keeping finder score",
+            flush=True,
         )
-        m = tighten_moment_opening(m, tx)
-    except Exception as exc:
-        print(f"[oldinterview] job {job_id}: could not rebuild found moment: {str(exc)[:160]}", flush=True)
-        return moments
-    # The finder scored this moment with the AI detector and it passed the bar. Keep that score only if
-    # this transcript still tells the conflict story; otherwise do not send it.
-    from .old_interview import moment_has_conflict
-    if not moment_has_conflict(m.verbatim_transcript or ""):
-        print(f"[oldinterview] job {job_id}: found moment no longer reads as a conflict story; not sent", flush=True)
-        return moments
-    m.editorial_score = round(found_score, 2)
-    print(
-        f"[oldinterview] job {job_id}: re-detection found no qualifying clip; found moment rescored "
-        f"{m.editorial_score:.1f} (finder {found_score:.1f}, bar {bar:g})",
-        flush=True,
-    )
-    if m.editorial_score < bar or not (m.verbatim_transcript or "").strip():
-        return moments
-    return [m]
+        return [], False
+
+    verifier = verify_fn or verify_old_interview_story
+    verified = []
+    for m in qualifying[:2]:
+        txt = (m.verbatim_transcript or "").strip()
+        dur = float(getattr(m, "duration_s", 0.0) or (float(m.end_s) - float(m.start_s)))
+        if not txt or dur <= 0 or dur >= MAX_CLIP_DURATION_S:
+            print(f"[oldinterview] job {job_id}: rejected candidate (dur={dur:.1f}s must be < {MAX_CLIP_DURATION_S:g}s)", flush=True)
+            continue
+        ok_sig, why_sig = has_specific_incident_signals(txt)
+        if not ok_sig:
+            print(f"[oldinterview] job {job_id}: rejected candidate ({why_sig})", flush=True)
+            continue
+        clip_words = [
+            w for w in (getattr(tx, "words", None) or ())
+            if getattr(m, "word_start_id", 0) <= w.id <= getattr(m, "word_end_id", -1)
+        ]
+        try:
+            chk = verifier(txt, title=title, channel=channel, duration_s=dur, words=clip_words)
+        except AIRateLimitError as exc:
+            print(f"[oldinterview] job {job_id}: AI rate-limited during final-clip verification: {str(exc)[:140]}", flush=True)
+            return [], True
+        if not chk.passed or chk.editorial_score < bar:
+            print(
+                f"[oldinterview] job {job_id}: final clip rejected by AI verifier "
+                f"(incident={chk.is_specific_incident}, score={chk.editorial_score:.1f}/{bar:g}, {chk.reason[:100]})",
+                flush=True,
+            )
+            continue
+        m.editorial_score = round(float(chk.editorial_score), 2)
+        verified.append(m)
+    verified.sort(key=lambda x: float(x.editorial_score), reverse=True)
+    return verified, False
 
 
 class ClipEngineTelegramController:
@@ -504,11 +523,38 @@ class ClipEngineTelegramController:
         tx = transcribe_media(info.source_path, workdir)
         moments = detect_moments(tx, title=info.title, channel=info.channel, max_moments=10)
         if focus:
-            # Old-interview jobs only. The finder already scored this exact moment with the same
-            # detector and it passed the bar. If re-detection of the short section finds nothing
-            # usable (or only the backup scorer answered), clip the found moment itself, but only
-            # if it still scores at or above the bar on this transcript. The bar is never lowered.
-            moments = _old_interview_moments(moments, tx, focus, job.job_id)
+            # Old-interview jobs only: only send a clip whose EXACT final words (under 60 s)
+            # score >= 80 from the AI detector and recount a specific conflict incident.
+            # Never use the backup scorer, never carry over the finder's score.
+            moments, oi_ai_unavailable = _old_interview_moments(
+                moments, tx, focus, job.job_id, title=info.title, channel=info.channel
+            )
+            if oi_ai_unavailable:
+                try:
+                    from .old_interview import OldInterviewStore
+                    OldInterviewStore(self.db_path).unmark_moment(
+                        str(focus.get("video_id") or ""),
+                        float(focus.get("moment_start") or 0.0),
+                        float(focus.get("moment_end") or 0.0),
+                    )
+                except Exception:
+                    pass
+                self.tg.send_message(
+                    chat_id,
+                    f"Job {job.job_id}: The AI limit was hit while scoring this old interview clip, so I couldn't "
+                    "judge it properly. Nothing was sent, the bar was not lowered, and this moment was not marked used. "
+                    "Try /oldinterview later.",
+                )
+                return {"media": info.to_dict(), "moments": [], "awaiting_preview": False, "rate_limited": True}
+            if not moments:
+                bar = min_qualifying_score()
+                self.tg.send_message(
+                    chat_id,
+                    f"Job {job.job_id}: The final cut of this old interview moment did not pass the {bar:g}/100 "
+                    "specific-story bar (under 60s). Nothing was sent and the bar was not lowered. "
+                    "Send /oldinterview to try another.",
+                )
+                return {"media": info.to_dict(), "moments": [], "awaiting_preview": False}
         if (job.payload or {}).get("qualifying_override"):
             # Owner pressed "Send top clip anyway": keep only the single best-scored moment.
             moments = sorted(moments, key=lambda m: m.editorial_score, reverse=True)[:1]
@@ -1198,192 +1244,3 @@ class ClipEngineTelegramController:
             entry.setdefault("captions", {})[style] = cap
             self.queue.update_job(job_id, result=job.result)
             kb = build_moment_keyboard(job_id, idx, active_style=style)
-            self.tg.send_message(chat_id, f"Switched to {style} style:\n\n{cap['caption']}", reply_markup=kb)
-            return True
-
-        if action == "hook" and len(parts) >= 5:
-            try:
-                hook_idx = int(parts[4])
-            except ValueError:
-                self.tg.send_message(chat_id, "Invalid hook index.")
-                return True
-            if hook_idx < 0:
-                hook_idx = 0
-            yon = entry.get("captions", {}).get("yonann")
-            if yon:
-                updated_yon = select_yonann_hook(yon, hook_idx)
-                entry["captions"]["yonann"] = updated_yon
-                entry["active_style"] = "yonann"
-                self.queue.update_job(job_id, result=job.result)
-                kb = build_moment_keyboard(job_id, idx, active_style="yonann")
-                self.tg.send_message(chat_id, f"Yonan Hook #{hook_idx + 1} (verbatim excerpts unchanged):\n\n{updated_yon['caption']}", reply_markup=kb)
-            return True
-
-        if action == "edcap":
-            self.tg.send_message(
-                chat_id,
-                f"To edit the caption for job {job_id} moment {idx}, send:\n"
-                f"/editcaption {job_id} {idx} <your edited caption>",
-            )
-            return True
-
-        if action == "short":
-            self._send_shortform_copy(chat_id, job_id, idx)
-            return True
-
-        return True
-
-    def _apply_subtitle_edit(self, chat_id: int, job_id: str, idx: int, new_text: str) -> None:
-        job = self.queue.get_job(job_id)
-        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
-            self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
-            return
-        entry = job.result["moments"][idx]
-        m_obj = _reconstruct_moment(entry["moment"])
-        words = _reconstruct_words(job.result.get("words") or [])
-        media_dur = float((job.result.get("media") or {}).get("duration") or m_obj.end_s)
-        clip_start, clip_end = compute_safe_boundaries(m_obj, words, media_dur)
-        clip_words = build_clip_words(words, clip_start, clip_end, m_obj.word_start_id, m_obj.word_end_id)
-        orig_cues = [SubtitleCue(**c) for c in entry["custom_cues"]] if entry.get("custom_cues") else group_words_into_cues(clip_words)
-        new_cues = edit_subtitles(orig_cues, new_text)
-        entry["custom_cues"] = [{"index": c.index, "start": c.start, "end": c.end, "text": c.text} for c in new_cues]
-        entry["subtitles_enabled"] = True
-        self.queue.update_job(job_id, result=job.result)
-        self.tg.send_message(chat_id, f"Updated subtitles ({len(new_cues)} cues) for job {job_id} moment {idx}. Tap Export + Subtitles to burn them in.")
-
-    def _apply_caption_edit(self, chat_id: int, job_id: str, idx: int, new_text: str) -> None:
-        job = self.queue.get_job(job_id)
-        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
-            self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
-            return
-        entry = job.result["moments"][idx]
-        m_obj = _reconstruct_moment(entry["moment"])
-        style = entry.get("active_style", "yonann")
-        cur_cap = entry.get("captions", {}).get(style) or {"style": style, "caption": ""}
-        try:
-            updated = apply_manual_caption_edit(cur_cap, new_text, verbatim_transcript=m_obj.verbatim_transcript, enforce_verbatim=True)
-        except Exception as exc:
-            self.tg.send_message(chat_id, f"Caption edit rejected by verbatim/rule validator: {exc}")
-            return
-        entry.setdefault("captions", {})[style] = updated
-        self.queue.update_job(job_id, result=job.result)
-        self.tg.send_message(chat_id, f"Saved edited {style} caption:\n\n{updated['caption']}")
-
-    def _ensure_caption_pack(self, job: ClipJob, entry: Dict[str, Any], m_obj: Moment) -> Dict[str, Any]:
-        pack_dict = entry.get("caption_pack")
-        if pack_dict:
-            return pack_dict
-        media = job.result.get("media") or {}
-        pack = generate_caption_pack(
-            m_obj,
-            source_title=str(media.get("title") or ""),
-            source_channel=str(media.get("channel") or ""),
-            source_handle=str(media.get("channel_handle") or ""),
-        )
-        pack_dict = pack.to_dict()
-        entry["caption_pack"] = pack_dict
-        entry.setdefault("captions", {}).update(pack.to_caption_entries())
-        self.queue.update_job(job.job_id, result=job.result)
-        return pack_dict
-
-    def _ensure_premium_x(
-        self,
-        job: ClipJob,
-        entry: Dict[str, Any],
-        m_obj: Moment,
-        *,
-        clip_number: int = 1,
-    ) -> Dict[str, Any]:
-        prem_dict = entry.get("premium_x")
-        if prem_dict and prem_dict.get("caption"):
-            return prem_dict
-        media = job.result.get("media") or {}
-        prem = generate_premium_x_caption(
-            m_obj,
-            clip_number=clip_number,
-            source_title=str(media.get("title") or ""),
-            source_channel=str(media.get("channel") or ""),
-            source_handle=str(media.get("channel_handle") or ""),
-            original_segments=entry.get("transcript_segments") or None,
-        )
-        prem_dict = prem.to_dict()
-        entry["premium_x"] = prem_dict
-        entry["transcript_segments"] = list(prem.original_captions)
-        entry.setdefault("captions", {})["premium_x"] = prem.to_caption_entry()
-        self.queue.update_job(job.job_id, result=job.result)
-        return prem_dict
-
-    def _regenerate_hook(self, chat_id: int, job_id: str, idx: int) -> None:
-        job = self.queue.get_job(job_id)
-        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
-            self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
-            return
-        entry = job.result["moments"][idx]
-        m_obj = _reconstruct_moment(entry["moment"])
-        media = job.result.get("media") or {}
-        existing = self._ensure_premium_x(job, entry, m_obj, clip_number=idx + 1)
-        regenerated = regenerate_premium_x_hook(
-            existing,
-            m_obj,
-            source_title=str(media.get("title") or ""),
-            source_channel=str(media.get("channel") or ""),
-            source_handle=str(media.get("channel_handle") or ""),
-        )
-        prem_dict = regenerated.to_dict()
-        entry["premium_x"] = prem_dict
-        entry.setdefault("captions", {})["premium_x"] = regenerated.to_caption_entry()
-        entry["active_style"] = "premium_x"
-        self.queue.update_job(job_id, result=job.result)
-        kb = build_moment_keyboard(job_id, idx, active_style="premium_x")
-        vid_msg_id = entry.get("video_message_id")
-        if vid_msg_id:
-            _send_tg_message(
-                self.tg,
-                chat_id,
-                extract_copyable_x_caption(entry),
-                reply_markup=kb,
-                reply_to_message_id=vid_msg_id,
-            )
-        else:
-            self.tg.send_message(chat_id, extract_copyable_x_caption(entry), reply_markup=kb)
-
-    def _send_caption_pack(self, chat_id: int, job_id: str, idx: int) -> None:
-        job = self.queue.get_job(job_id)
-        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
-            self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
-            return
-        entry = job.result["moments"][idx]
-        m_obj = _reconstruct_moment(entry["moment"])
-        pack_dict = self._ensure_caption_pack(job, entry, m_obj)
-        msg = format_caption_pack_message(pack_dict, job_id=job_id, moment_ranking=m_obj.overall_ranking)
-        kb = build_moment_keyboard(job_id, idx, active_style=entry.get("active_style", "best_x"))
-        self.tg.send_message(chat_id, msg, reply_markup=kb)
-
-    def _send_shortform_copy(self, chat_id: int, job_id: str, idx: int) -> None:
-        job = self.queue.get_job(job_id)
-        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
-            self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
-            return
-        entry = job.result["moments"][idx]
-        m_obj = _reconstruct_moment(entry["moment"])
-        channel = (job.result.get("media") or {}).get("channel", "")
-        pkg = generate_shortform_copy(m_obj, source_channel=channel)
-        msg = (
-            f"TikTok & YouTube Shorts Copy (Job {job_id}, M#{m_obj.overall_ranking})\n\n"
-            f"TIKTOK\n"
-            f"- On-screen opening text: {pkg.tiktok.opening_display_text}\n"
-            f"- Short caption: {pkg.tiktok.short_caption}\n"
-            f"- Keywords: {', '.join(pkg.tiktok.searchable_keywords)}\n"
-            f"- Optional hashtags: {' '.join(pkg.tiktok.optional_hashtags)}\n\n"
-            f"YOUTUBE SHORTS\n"
-            f"- Searchable title: {pkg.youtube_shorts.searchable_title}\n"
-            f"- Short description: {pkg.youtube_shorts.short_description}\n"
-            f"- Keywords: {', '.join(pkg.youtube_shorts.searchable_keywords)}\n"
-            f"- Optional hashtags: {' '.join(pkg.youtube_shorts.optional_hashtags)}\n\n"
-            f"EXTRAS\n"
-            f"- Suggested video title: {pkg.suggested_video_title}\n"
-            f"- Suggested thumbnail text: {pkg.suggested_thumbnail_text}\n"
-            f"- Alternative opening hooks:\n"
-            + "\n".join(f"  {i + 1}. {h}" for i, h in enumerate(pkg.alternative_opening_hooks))
-        )
-        self.tg.send_message(chat_id, msg)

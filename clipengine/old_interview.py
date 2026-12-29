@@ -35,7 +35,8 @@ MAX_SEARCHES = 3
 SEARCH_RESULTS = 12
 MAX_METADATA_LOOKUPS = 8
 MAX_CAPTION_FETCHES = 4
-MAX_AI_CALLS = 3               # detection calls per request (windows scored)
+MAX_AI_CALLS = 4               # detection + verification calls per request
+MAX_CLIP_DURATION_S = 60.0     # strictly under 60 s for rendered old-interview clips
 MAX_WINDOWS_PER_VIDEO = 2
 WINDOW_BEFORE_S = 25.0
 WINDOW_AFTER_S = 75.0
@@ -91,6 +92,21 @@ class Window:
     local_score: float
     text: str
     theme: str
+
+
+class AIRateLimitError(RuntimeError):
+    """Raised when the AI scorer/verifier is rate-limited or unavailable."""
+
+
+@dataclass
+class StoryCheckResult:
+    passed: bool
+    is_specific_incident: bool
+    editorial_score: float
+    other_party: str = ""
+    incident: str = ""
+    outcome: str = ""
+    reason: str = ""
 
 
 @dataclass
@@ -179,6 +195,27 @@ class OldInterviewStore:
                 (key, video_id, kind, start, end, person, theme, title, score, time.time()),
             )
 
+    def unmark_moment(self, video_id: str, start: float, end: float) -> int:
+        """Remove a marked moment (e.g. when AI rate-limited during clip scoring)."""
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT key, start_s, end_s FROM old_interview_seen WHERE video_id=? AND kind='moment'",
+                (video_id,),
+            ).fetchall()
+            removed = 0
+            for key, s, e in rows:
+                if s is None or e is None:
+                    continue
+                if abs(float(s) - start) <= 2.0 and abs(float(e) - end) <= 2.0:
+                    c.execute("DELETE FROM old_interview_seen WHERE key=?", (key,))
+                    removed += 1
+                    continue
+                overlap = min(end, float(e)) - max(start, float(s))
+                if overlap > 0 and overlap >= 0.3 * max(1.0, min(end - start, float(e) - float(s))):
+                    c.execute("DELETE FROM old_interview_seen WHERE key=?", (key,))
+                    removed += 1
+            return removed
+
 
 class _Closing:
     def __init__(self, conn):
@@ -205,6 +242,9 @@ def _ytdlp_base() -> List[str]:
         cmd = ["yt-dlp", "--no-warnings", "--no-playlist"]
     if shutil.which("deno"):
         cmd += ["--js-runtimes", "deno"]
+    if shutil.which("node"):
+        cmd += ["--js-runtimes", "node"]
+    cmd += ["--remote-components", "ejs:github"]
     cookies = os.environ.get("YT_COOKIES", "").strip()
     if cookies:
         cf = Path(tempfile.gettempdir()) / "clipcut_yt_cookies.txt"
@@ -224,11 +264,11 @@ def _ytdlp_base() -> List[str]:
 # Same client order the clip pipeline uses for downloads: defaults first, then fallbacks that get
 # past YouTube bot checks on datacenter IPs such as GitHub's runners.
 YT_CLIENTS: Tuple[Optional[str], ...] = (
-    None, "default,web_embedded", "tv", "web_safari", "mweb", "android_vr", "web_embedded", "ios",
+    None, "android_vr", "mweb", "web_embedded", "tv", "web_safari", "ios",
 )
 
 
-def _run_json(args: List[str], timeout: int = 90, clients: Sequence[Optional[str]] = (None,)) -> dict:
+def _run_json(args: List[str], timeout: int = 35, clients: Sequence[Optional[str]] = (None,)) -> dict:
     errors: List[str] = []
     for pc in clients:
         extra = ["--extractor-args", f"youtube:player_client={pc}"] if pc else []
@@ -415,6 +455,167 @@ def moment_has_conflict(text: str) -> bool:
     return bool(CONFLICT_RE.search(text or ""))
 
 
+_OTHER_PARTY_RE = re.compile(
+    r"\b(he|she|they|him|her|them|his|their|boss|partner|co-?founder|cofounder|board|"
+    r"ceo|cfo|cto|investor|investors|manager|agent|producer|studio|network|company|bank|"
+    r"client|customer|lawyer|attorney|judge|friend|brother|sister|father|dad|mother|mom|"
+    r"wife|husband|team|guy|guys|exec|executive|president|chairman|owner|label|publisher|"
+    r"vc|coach|director|commissioner|editor)\b",
+    re.IGNORECASE,
+)
+
+_INCIDENT_ACTION_RE = re.compile(
+    r"\b(told (?:me|us|him|her|them)|said to (?:me|us|him|her)|called (?:me|us|him|her)|"
+    r"walked (?:in|into|out)|fired (?:me|us|him|her|them)|fire (?:me|you|him|her|us)|"
+    r"sued (?:me|us|him|her|them)|stole|stolen|took (?:my|our|the|his|her)|"
+    r"cheated (?:me|us|him|her)|betrayed (?:me|us|him|her)|stabbed (?:me|us|him|her)|"
+    r"ripped (?:me|us|him|her) off|scammed (?:me|us|him|her)|ousted|forced (?:me|us|him|her) out|"
+    r"pushed (?:me|us|him|her) out|kicked (?:me|us|him|her) out|replaced (?:me|us|him|her)|"
+    r"turned (?:me|us|him|her) down|shut (?:me|us|him|her) out|passed on (?:me|us|him|her)|"
+    r"laughed at (?:me|us|him|her)|refused to|owed (?:me|us|him|her)|never paid|didn['’]t pay|"
+    r"cut (?:me|us|him|her) out|dropped (?:me|us|him|her)|locked (?:me|us|him|her) out|"
+    r"went behind (?:my|our)|cancelled|canceled|rejected (?:me|us|him|her)|threatened|"
+    r"blacklisted|humiliated (?:me|us|him|her)|mocked (?:me|us|him|her)|let (?:me|us|him|her) go|"
+    r"terminated (?:me|us|him|her))\b",
+    re.IGNORECASE,
+)
+
+_LIFE_LESSON_RE = re.compile(
+    r"\b(real lesson|carried forward|power of broke|live a good life|can money buy|"
+    r"never was miserable|reason to smile|when you['’]re broke|one direction you can go|"
+    r"positive about it|stay positive|the lesson is|that['’]s why you should|mindset is)\b",
+    re.IGNORECASE,
+)
+
+
+def has_specific_incident_signals(text: str) -> Tuple[bool, str]:
+    """Deterministic pre-filter: require conflict language + another party acting on the speaker,
+    rejecting passive general life-lesson reflections (e.g. 'I got fired... never was miserable')."""
+    t = (text or "").strip()
+    if not t or not moment_has_conflict(t):
+        return False, "no conflict story language"
+    has_other = bool(_OTHER_PARTY_RE.search(t))
+    has_action = bool(_INCIDENT_ACTION_RE.search(t))
+    if not (has_other and has_action):
+        return False, "no specific incident where another party acted on the person"
+    lesson_hits = len(_LIFE_LESSON_RE.findall(t))
+    if lesson_hits >= 2 and not re.search(
+        r"\b(fired me|fire me|fire you|betrayed me|cheated me|sued me|stole|told me|kicked me out|pushed me out|forced me out|turned me down|turned us down|replaced me|shut me out)\b",
+        t,
+        re.IGNORECASE,
+    ):
+        return False, "general life lesson rather than a specific conflict incident"
+    return True, ""
+
+
+def verify_old_interview_story(
+    text: str,
+    *,
+    title: str = "",
+    channel: str = "",
+    duration_s: float = 0.0,
+    words: Sequence = (),
+    llm_fn: Optional[Callable] = None,
+) -> StoryCheckResult:
+    """Ask the AI detector to verify and score the EXACT final clip transcript.
+
+    Requires:
+    - duration strictly under 60 s (when duration_s > 0)
+    - a specific incident where another party did something to the speaker/subject
+    - a clear outcome, all supported by the transcript itself (no general life lessons)
+    - editorial score computed from the AI's scores on these exact final words.
+
+    Raises AIRateLimitError if the AI is unavailable or rate-limited (never uses a local backup).
+    """
+    from .llm import call_llm_json
+    from .moments import _clamp_score, _extract_opening_sentence
+    from .ranking import score_moment_editorial
+
+    clean = (text or "").strip()
+    if not clean:
+        return StoryCheckResult(False, False, 0.0, reason="empty transcript")
+    if duration_s and duration_s >= MAX_CLIP_DURATION_S:
+        return StoryCheckResult(False, False, 0.0, reason=f"clip duration {duration_s:.1f}s is not under 60s")
+    ok_sig, why_sig = has_specific_incident_signals(clean)
+    if not ok_sig:
+        return StoryCheckResult(False, False, 0.0, reason=why_sig)
+
+    system = (
+        "You are a strict clipping editor evaluating ONE final short-form clip transcript for an "
+        "old-interview conflict series (style of @quazinov on X).\n\n"
+        "You MUST judge ONLY the exact transcript words given — never assume context outside them.\n\n"
+        "PASS (is_specific_incident: true) ONLY IF ALL THREE ARE EXPLICITLY IN THIS TRANSCRIPT:\n"
+        "1. A specific, concrete incident (not a vague summary or passing mention).\n"
+        "2. Another party (a named person, boss, partner, co-founder, investor, board, company, network, "
+        "bank, client, etc.) did something to the speaker/subject (fired, betrayed, cheated, humiliated, "
+        "rejected, sued, pushed out, shut out, ripped off, replaced).\n"
+        "3. A clear outcome or consequence stated in the transcript.\n\n"
+        "REJECT (is_specific_incident: false) IF:\n"
+        "- It is a general life lesson, mindset reflection, or motivational advice (for example: "
+        "'I was broke, I got fired, lost most of our money, but I never was miserable, that was a real lesson...').\n"
+        "- It merely drops a keyword like 'fired' or 'broke' in passing without telling the actual incident.\n"
+        "- No other party's concrete action is described, or there is no clear outcome.\n\n"
+        "Also score this EXACT final clip (0-10 each) on standalone_score, hook_score, and shareability_score. "
+        "Score 8.5-10 ONLY if this exact clip opens strong on the first line, stands alone for a cold viewer on X, "
+        "and lands a real conflict story with emotional/financial stakes. Score below 8.0 if it is flat, rambling, "
+        "cuts off before the payoff, or is generic advice.\n\n"
+        'Return strict JSON: {"is_specific_incident": bool, "other_party": str, "incident": str, '
+        '"outcome": str, "reason": str, "standalone_score": 0-10, "hook_score": 0-10, "shareability_score": 0-10}'
+    )
+    user = (
+        f"Source title: {title or 'Unknown'}\n"
+        f"Show/channel: {channel or 'Unknown'}\n"
+        f"Final clip length: {duration_s:.1f}s\n\n"
+        f"Exact final clip transcript:\n{clean}"
+    )
+
+    def _valid(parsed: object) -> bool:
+        return isinstance(parsed, dict) and "is_specific_incident" in parsed
+
+    caller = llm_fn or call_llm_json
+    try:
+        parsed = caller(system, user, validator=_valid) if llm_fn is None else caller(system, user)
+    except Exception as exc:
+        raise AIRateLimitError(f"AI story verification unavailable: {str(exc)[:180]}") from exc
+    if not _valid(parsed):
+        raise AIRateLimitError("AI story verification returned invalid JSON")
+
+    is_inc = bool(parsed.get("is_specific_incident"))
+    other_party = str(parsed.get("other_party") or "").strip()
+    incident = str(parsed.get("incident") or "").strip()
+    outcome = str(parsed.get("outcome") or "").strip()
+    reason = str(parsed.get("reason") or "").strip()
+
+    try:
+        st = _clamp_score(parsed.get("standalone_score", 0.0), "standalone_score")
+        hk = _clamp_score(parsed.get("hook_score", 0.0), "hook_score")
+        sh = _clamp_score(parsed.get("shareability_score", 0.0), "shareability_score")
+    except Exception:
+        st = hk = sh = 0.0
+
+    ed = score_moment_editorial(
+        verbatim_transcript=clean,
+        opening_sentence=_extract_opening_sentence(clean),
+        standalone_score=st,
+        hook_score=hk,
+        shareability_score=sh,
+        clip_words=words,
+    ).editorial_score
+
+    passed = bool(is_inc and other_party and outcome)
+    if not passed and not reason:
+        reason = "not a specific conflict incident with another party and clear outcome"
+    return StoryCheckResult(
+        passed=passed,
+        is_specific_incident=is_inc,
+        editorial_score=round(float(ed), 2),
+        other_party=other_party,
+        incident=incident,
+        outcome=outcome,
+        reason=reason,
+    )
+
+
 def transcript_from_words(words: Sequence[dict], offset: float = 0.0):
     from .transcribe import Segment, TranscriptResult, WordToken
     toks = []
@@ -481,6 +682,7 @@ def find_old_interview(
     metadata_fn: Callable[[str], dict] = video_metadata,
     captions_fn: Callable[[dict], Optional[List[dict]]] = fetch_captions,
     detect_fn: Optional[Callable] = None,
+    verify_fn: Optional[Callable] = None,
     today: Optional[_dt.date] = None,
     bar: Optional[float] = None,
 ) -> FindResult:
@@ -560,7 +762,7 @@ def find_old_interview(
             )
             examined.append(vid)
             local = _windows_from_words(words, THEMES[theme][1])
-            local = [w for w in local if w[2] >= 3.0 and moment_has_conflict(w[3])]
+            local = [w for w in local if w[2] >= 3.0 and has_specific_incident_signals(w[3])[0]]
             local.sort(key=lambda w: w[2], reverse=True)
             picked: List[Tuple[float, float, float, str]] = []
             for w in local:
@@ -598,17 +800,45 @@ def find_old_interview(
             ai_failed = True
             notes.append("AI scoring unavailable (limit hit); backup scorer ignored")
             break
+        verifier = verify_fn if verify_fn is not None else (verify_old_interview_story if detect_fn is None else None)
         for m in moments:
-            if not moment_has_conflict(m.verbatim_transcript or ""):
-                notes.append(f"skipped {win.video.video_id}: moment is not a fired/betrayed/cheated/rejected story")
-                continue
-            sc = float(m.editorial_score)
+            quote_txt = (m.verbatim_transcript or "").strip()
             abs_start = win.start + float(m.start_s)
             abs_end = win.start + float(m.end_s)
+            dur_s = abs_end - abs_start
+            if dur_s >= MAX_CLIP_DURATION_S:
+                notes.append(f"skipped {win.video.video_id}: moment {dur_s:.1f}s is not under 60s")
+                continue
+            ok_inc, why_inc = has_specific_incident_signals(quote_txt)
+            if not ok_inc:
+                notes.append(f"skipped {win.video.video_id}: {why_inc}")
+                continue
+            sc = float(m.editorial_score)
+            if sc < bar:
+                continue
             if store.seen_moment(win.video.video_id, abs_start, abs_end):
                 continue
+            if verifier is not None:
+                if ai_calls >= MAX_AI_CALLS:
+                    break
+                ai_calls += 1
+                try:
+                    chk = verifier(quote_txt, title=win.video.title, channel=win.video.channel, duration_s=dur_s)
+                except AIRateLimitError as exc:
+                    ai_failed = True
+                    notes.append(str(exc)[:120])
+                    break
+                if not chk.passed or chk.editorial_score < bar:
+                    notes.append(
+                        f"skipped {win.video.video_id}: story verify failed "
+                        f"(incident={chk.is_specific_incident}, score={chk.editorial_score:.1f}, {chk.reason[:80]})"
+                    )
+                    continue
+                sc = float(chk.editorial_score)
             if sc >= bar and (best is None or sc > best[0]):
                 best = (sc, win, (m, abs_start, abs_end))
+        if ai_failed:
+            break
 
     person_label = name.strip() if name else ""
     if best is not None:

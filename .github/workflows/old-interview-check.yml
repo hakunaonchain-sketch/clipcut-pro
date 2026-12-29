@@ -6,7 +6,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -25,30 +25,56 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
           pip install -q -r requirements.txt && pip install -q -U "yt-dlp[default]" bgutil-ytdlp-pot-provider
-      - name: Discovery from GitHub runner (no Telegram, no store)
+      - name: Fast runner diagnostic (clients, watch HTML, captions, 1 find)
         run: |
           python - <<'PY'
-          import time
-          from clipengine.old_interview import find_old_interview, search_youtube, video_metadata, fetch_captions
-          try:
-              ents = search_youtube("Mark Cuban fired interview", 5)
-              print("SEARCH OK", len(ents), [e.get("id") for e in ents])
-          except Exception as e:
-              print("SEARCH FAIL", type(e).__name__, str(e)[:300])
-          try:
-              m = video_metadata("FPnh9_4i0o0")
-              print("META OK", m.get("upload_date"), m.get("duration"), m.get("title"))
-              w = fetch_captions(m)
-              print("CAPTIONS", "OK" if w else "NONE", len(w or []))
-          except Exception as e:
-              print("META/CAPTIONS FAIL", type(e).__name__, str(e)[:300])
-          for name in ["Dave Portnoy", "", "Mark Cuban"]:
+          import json, re, subprocess, sys, time, urllib.request
+          from clipengine.old_interview import (
+              _ytdlp_base, YT_CLIENTS, search_youtube, video_metadata, fetch_captions, find_old_interview
+          )
+
+          ents = search_youtube("Dave Portnoy fired interview", 5)
+          vids = [e.get("id") for e in ents if e.get("id")]
+          print("SEARCH OK", len(vids), vids, flush=True)
+
+          test_vid = vids[0] if vids else "FPnh9_4i0o0"
+          print("=== PER-CLIENT TEST ON", test_vid, "===", flush=True)
+          for pc in YT_CLIENTS:
               t = time.time()
-              res = find_old_interview("/tmp/oi-check.sqlite", name)
-              print("=== FIND", repr(name), "found", res.found, "ai", res.ai_calls, "secs", round(time.time() - t))
-              print(res.message)
-              print("notes", res.notes)
-              if res.found:
-                  print("VIDEO", res.video, res.start, res.end, res.score)
-                  break
+              extra = ["--extractor-args", f"youtube:player_client={pc}"] if pc else []
+              try:
+                  p = subprocess.run(
+                      _ytdlp_base() + extra + ["-J", "--skip-download", f"https://www.youtube.com/watch?v={test_vid}"],
+                      capture_output=True, text=True, timeout=25,
+                  )
+                  if p.returncode == 0 and p.stdout.strip():
+                      m = json.loads(p.stdout)
+                      caps = fetch_captions(m)
+                      print(f"CLIENT {pc or 'default'}: OK {time.time()-t:.1f}s date={m.get('upload_date')} dur={m.get('duration')} caps={len(caps or [])}", flush=True)
+                  else:
+                      print(f"CLIENT {pc or 'default'}: FAIL {time.time()-t:.1f}s {(p.stderr or '').strip()[-160:]}", flush=True)
+              except Exception as e:
+                  print(f"CLIENT {pc or 'default'}: EXC {time.time()-t:.1f}s {e}", flush=True)
+
+          print("=== WATCH HTML TEST ===", flush=True)
+          try:
+              req = urllib.request.Request(
+                  f"https://www.youtube.com/watch?v={test_vid}",
+                  headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36", "Accept-Language": "en-US,en;q=0.9"},
+              )
+              html = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", "ignore")
+              pub = re.search(r'"publishDate":"([^"]+)"', html)
+              up = re.search(r'"uploadDate":"([^"]+)"', html)
+              cap = re.search(r'"captionTracks":(\[.*?\])', html)
+              ps = re.search(r'"playabilityStatus":\{"status":"([^"]+)"', html)
+              print("HTML len=", len(html), "publishDate=", pub and pub.group(1), "uploadDate=", up and up.group(1), "playability=", ps and ps.group(1), "hasCaptionTracks=", bool(cap), flush=True)
+          except Exception as e:
+              print("HTML EXC:", e, flush=True)
+
+          print("=== FIND TEST ===", flush=True)
+          t = time.time()
+          res = find_old_interview("/tmp/oi-check.sqlite", "Dave Portnoy")
+          print("FIND found=", res.found, "ai=", res.ai_calls, "secs=", round(time.time() - t, 1), flush=True)
+          print(res.message, flush=True)
+          print("notes:", res.notes[:10], flush=True)
           PY
