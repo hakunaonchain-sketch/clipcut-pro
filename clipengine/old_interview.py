@@ -221,11 +221,30 @@ def _ytdlp_base() -> List[str]:
     return cmd
 
 
-def _run_json(args: List[str], timeout: int = 90) -> dict:
-    p = subprocess.run(_ytdlp_base() + args, capture_output=True, text=True, timeout=timeout)
-    if p.returncode != 0 or not p.stdout.strip():
-        raise RuntimeError((p.stderr or "yt-dlp failed").strip()[-300:])
-    return json.loads(p.stdout)
+# Same client order the clip pipeline uses for downloads: defaults first, then fallbacks that get
+# past YouTube bot checks on datacenter IPs such as GitHub's runners.
+YT_CLIENTS: Tuple[Optional[str], ...] = (
+    None, "default,web_embedded", "tv", "web_safari", "mweb", "android_vr", "web_embedded", "ios",
+)
+
+
+def _run_json(args: List[str], timeout: int = 90, clients: Sequence[Optional[str]] = (None,)) -> dict:
+    errors: List[str] = []
+    for pc in clients:
+        extra = ["--extractor-args", f"youtube:player_client={pc}"] if pc else []
+        try:
+            p = subprocess.run(_ytdlp_base() + extra + args, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            errors.append(f"{pc or 'default'}: timed out")
+            continue
+        if p.returncode == 0 and p.stdout.strip():
+            try:
+                return json.loads(p.stdout)
+            except ValueError:
+                errors.append(f"{pc or 'default'}: invalid JSON")
+                continue
+        errors.append(f"{pc or 'default'}: " + (p.stderr or "yt-dlp failed").strip()[-200:])
+    raise RuntimeError(" | ".join(errors)[-400:] or "yt-dlp failed")
 
 
 def search_youtube(query: str, n: int = SEARCH_RESULTS) -> List[dict]:
@@ -234,7 +253,7 @@ def search_youtube(query: str, n: int = SEARCH_RESULTS) -> List[dict]:
 
 
 def video_metadata(video_id: str) -> dict:
-    return _run_json(["-J", "--skip-download", f"https://www.youtube.com/watch?v={video_id}"])
+    return _run_json(["-J", "--skip-download", f"https://www.youtube.com/watch?v={video_id}"], clients=YT_CLIENTS)
 
 
 def fetch_captions(meta: dict) -> Optional[List[dict]]:
@@ -617,7 +636,11 @@ def find_old_interview(
         for vid in scored_ids:
             store.mark(vid, "checked")
     target_txt = ", ".join(f"{p} ({THEMES[t][0]})" for p, t in targets)
-    if caption_errors and not windows:
+    meta_failures = sum(1 for n in notes if n.startswith("metadata failed"))
+    if meta_failures and not windows and not examined:
+        msg = ("YouTube refused to give me the details of the old interviews I found this time, so I couldn't check them. "
+               "Nothing was sent. Try /oldinterview again in a bit.")
+    elif caption_errors and not windows:
         msg = ("I couldn't read the captions of the old interviews I found this time (YouTube refused the caption download). "
                "Nothing was sent. Try /oldinterview again in a bit.")
     elif ai_failed:
