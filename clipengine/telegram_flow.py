@@ -422,6 +422,8 @@ class ClipEngineTelegramController:
     def shutdown(self, wait: bool = True) -> None:
         self.queue.stop_workers(wait=wait)
         self._bg_executor.shutdown(wait=wait)
+        if getattr(self, "_archive_executor", None) is not None:
+            self._archive_executor.shutdown(wait=wait)
 
     def _on_job_error(self, job: ClipJob, exc: Exception) -> None:
         self.tg.send_message(job.chat_id, f"Clip job {job.job_id} failed: {str(exc)[:800]}")
@@ -643,6 +645,8 @@ class ClipEngineTelegramController:
                         reply_to_message_id=vid_msg_id,
                     )
                     send_clip_transcript(self.tg, chat_id, idx + 1, entry, tx.words)
+                    if not (isinstance(vid_resp, dict) and vid_resp.get("ok") is False):
+                        self._archive_sent_clip(chat_id, job.job_id, idx, entry)
                 else:
                     active_cap = entry["captions"].get(active_style) or entry["captions"].get("best_x") or entry["captions"]["yonann"]
                     card = format_moment_card(job.job_id, idx, m_obj, active_cap, caption_pack=entry.get("caption_pack"))
@@ -1226,6 +1230,21 @@ class ClipEngineTelegramController:
         local = entry.get("exported_video_path")
         if local and Path(local).exists() and Path(local).stat().st_size > 0:
             return Path(local)
+        archive = entry.get("clip_archive")
+        if archive:
+            try:
+                from . import clip_archive
+                if clip_archive.enabled():
+                    pending = getattr(self, "_archive_futures", {}).get(archive)
+                    if pending is not None:
+                        try:
+                            pending.result(timeout=300)
+                        except Exception:
+                            pass
+                    dest = out_dir / f"thumb_archive_m{idx}.mp4"
+                    return clip_archive.restore_clip(archive, dest)
+            except Exception as exc:
+                print(f"clip archive restore failed for job {job.job_id} clip {idx + 1}: {type(exc).__name__}", flush=True)
         file_id = entry.get("video_file_id")
         if file_id and hasattr(self.tg, "download_file"):
             dest = out_dir / f"thumb_src_m{idx}.mp4"
@@ -1248,6 +1267,37 @@ class ClipEngineTelegramController:
             except Exception:
                 return None
         return None
+
+    def _archive_sent_clip(self, chat_id: int, job_id: str, idx: int, entry: Dict[str, Any]) -> None:
+        """Save an encrypted copy of the delivered clip in the background. Never interrupts delivery."""
+        try:
+            from . import clip_archive
+            if not clip_archive.enabled():
+                return
+            name = clip_archive.asset_name(chat_id, entry.get("video_message_id"), job_id, idx)
+            path = str(entry.get("exported_video_path") or "")
+            if not path:
+                return
+            entry["clip_archive"] = name
+
+            def _upload() -> None:
+                try:
+                    clip_archive.save_clip(path, name)
+                except Exception as exc:
+                    detail = str(exc) if isinstance(exc, clip_archive.ArchiveError) else type(exc).__name__
+                    print(f"clip archive upload failed for job {job_id} clip {idx + 1}: {detail}", flush=True)
+
+            with self._bg_lock:
+                if getattr(self, "_archive_executor", None) is None:
+                    self._archive_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cliparchive")
+                    self._archive_futures = {}
+                fut = self._archive_executor.submit(_upload)
+                self._archive_futures = {k: v for k, v in self._archive_futures.items() if not v.done()}
+                self._archive_futures[name] = fut
+                self._bg_futures = [f for f in self._bg_futures if not f.done()]
+                self._bg_futures.append(fut)
+        except Exception as exc:
+            print(f"clip archive could not start for job {job_id} clip {idx + 1}: {type(exc).__name__}", flush=True)
 
     def _send_thumbnail(self, chat_id: int, job_id: str, idx: int) -> None:
         from . import thumbnail as thumb_mod
@@ -1292,7 +1342,13 @@ class ClipEngineTelegramController:
                 chat_id,
                 f"Sorry, the thumbnail for Clip {clip_no} couldn't be made this time. Please try the Thumbnail button again in a minute.",
             )
-            print(f"thumbnail failed for job {job_id} clip {clip_no}: {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+            detail = str(exc)
+            for key in ("TELEGRAM_BOT_TOKEN", "GROQ_API_KEY", "GEMINI_API_KEY", "CLIP_ARCHIVE_TOKEN", "GITHUB_TOKEN", "STORE_KEY"):
+                secret = os.environ.get(key)
+                if secret:
+                    detail = detail.replace(secret, "[REDACTED]")
+            detail = re.sub(r"\d{6,}:[A-Za-z0-9_-]{20,}", "[REDACTED]", detail)
+            print(f"thumbnail failed for job {job_id} clip {clip_no}: {type(exc).__name__}: {detail[:300]}", flush=True)
 
     def _regenerate_hook(self, chat_id: int, job_id: str, idx: int) -> None:
         job = self.queue.get_job(job_id)

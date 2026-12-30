@@ -42,14 +42,55 @@ class TestHookText(unittest.TestCase):
         self.assertTrue(3 <= len(res["hook"].split()) <= 5)
 
     def test_generate_hook_rejects_ungrounded_groq_output(self):
-        with mock.patch("clipengine.llm.call_llm_json", return_value={"hook": "Conan Lost 9 Million", "highlight": "Lost"}):
+        with mock.patch("clipengine.llm.call_llm_json", return_value={"hook": "Conan lost 9 million", "highlight": "lost"}):
             res = T.generate_hook(self.TX, "", "Conan O'Brien")
         self.assertEqual(res["source"], "fallback")
 
-    def test_generate_hook_uses_valid_groq_output(self):
-        with mock.patch("clipengine.llm.call_llm_json", return_value={"hook": "Conan O'Brien No Office", "highlight": "Office"}):
+    def _llm(self, scores):
+        candidates = [
+            {"hook": "Conan O'Brien No Office", "highlight": "Office"},
+            {"hook": "Conan went to a restaurant", "highlight": "restaurant"},
+            {"hook": "Conan lost his whole world", "highlight": "world"},
+            {"hook": "Conan lost 9 million", "highlight": "lost"},
+        ]
+        calls = []
+
+        def fake(system, user, **kw):
+            calls.append((system, user))
+            if system == T._HOOK_SYSTEM:
+                return {"name": "Conan O'Brien", "candidates": candidates}
+            return {"scores": scores, "improved": []}
+        return fake, calls
+
+    def test_generate_hook_scores_candidates_and_picks_best(self):
+        fake, calls = self._llm([
+            {"id": 0, "grammar": 9, "curiosity": 5, "faithfulness": 10, "highlight": "restaurant"},
+            {"id": 1, "grammar": 9, "curiosity": 9, "faithfulness": 8, "highlight": "world"},
+        ])
+        with mock.patch("clipengine.llm.call_llm_json", side_effect=fake):
+            res = T.generate_hook(self.TX + " I lost my whole world.", "", "Conan O'Brien")
+        self.assertEqual(res, {"hook": "Conan Lost His Whole World", "highlight": "world", "source": "groq"})
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("O'Brien No Office", calls[1][1])
+        self.assertNotIn("9 million", calls[1][1])
+
+    def test_judge_rejections_lead_to_fallback(self):
+        fake, _ = self._llm([
+            {"id": 0, "grammar": 9, "curiosity": 4, "faithfulness": 10},
+            {"id": 1, "grammar": 9, "curiosity": 9, "faithfulness": 2},
+        ])
+        with mock.patch("clipengine.llm.call_llm_json", side_effect=fake):
             res = T.generate_hook(self.TX, "", "Conan O'Brien")
-        self.assertEqual(res, {"hook": "Conan O'Brien No Office", "highlight": "Office", "source": "groq"})
+        self.assertEqual(res["source"], "fallback")
+
+    def test_fragments_missing_names_and_fake_questions_are_rejected(self):
+        source = "Conan O'Brien " + self.TX
+        self.assertTrue(T.hook_problem("Conan O'Brien No Office", source, "Conan O'Brien"))
+        self.assertTrue(T.hook_problem("Conan At Marie Callender's", source, "Conan O'Brien"))
+        self.assertTrue(T.hook_problem("Nobody Knew He Left", source, "Conan O'Brien"))
+        self.assertTrue(T.hook_problem("Conan Lost His Office?", source, "Conan O'Brien"))
+        self.assertEqual(T.hook_problem("Why did Conan lose?", source, "Conan O'Brien"), "")
+        self.assertEqual(T.hook_problem("Conan's office disappeared overnight", source, "Conan O'Brien"), "")
 
     def test_guess_names_from_caption(self):
         self.assertEqual(T.guess_names("", "Jesse Itzler realised he didn't have 5 years left."), ["Jesse Itzler"])

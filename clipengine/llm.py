@@ -283,6 +283,7 @@ def _run_provider_pass(
     timeout: int,
     errors: list[str],
     validator: Optional[Callable[[dict], bool]] = None,
+    wait_on_short_limit: bool = False,
 ) -> Optional[dict]:
     now = time.monotonic()
     if groq_key:
@@ -293,6 +294,19 @@ def _run_provider_pass(
             parsed, err, should_fallback = _call_groq_single(
                 groq_key, mdl, system_prompt, user_prompt, temperature, timeout
             )
+            # Thumbnail copy only: a very short per-minute limit is worth waiting out to keep the best writer.
+            if wait_on_short_limit and parsed is None and err and "Groq HTTP 429" in err and mdl == groq_models[0]:
+                with _COOLDOWN_LOCK:
+                    until = _COOLDOWN_UNTIL.get(f"groq:{mdl}", 0.0)
+                remaining = until - time.monotonic()
+                if remaining <= 30:
+                    time.sleep(max(0.0, remaining) + 0.5)
+                    with _COOLDOWN_LOCK:
+                        if _COOLDOWN_UNTIL.get(f"groq:{mdl}", 0.0) <= time.monotonic():
+                            _COOLDOWN_UNTIL.pop(f"groq:{mdl}", None)
+                    parsed, err, should_fallback = _call_groq_single(
+                        groq_key, mdl, system_prompt, user_prompt, temperature, timeout
+                    )
             if parsed is not None and validator is not None and not validator(parsed):
                 errors.append(f"Groq ({mdl}) returned an empty or invalid response")
                 parsed = None
@@ -333,6 +347,7 @@ def call_llm_json(
     temperature: float = 0.2,
     timeout: int = 120,
     validator: Optional[Callable[[dict], bool]] = None,
+    wait_on_short_limit: bool = False,
 ) -> dict:
     """Call Groq models with automatic 429/413/5xx rotation & retry, falling back to Gemini.
 
@@ -346,7 +361,8 @@ def call_llm_json(
         raise RuntimeError("GROQ_API_KEY or GEMINI_API_KEY is required for LLM processing.")
 
     errors: list[str] = []
-    res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors, validator)
+    extra = {"wait_on_short_limit": True} if wait_on_short_limit else {}
+    res = _run_provider_pass(groq_key, gemini_key, system_prompt, user_prompt, model, temperature, timeout, errors, validator, **extra)
     if res is not None:
         return res
 

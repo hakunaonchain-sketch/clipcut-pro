@@ -61,6 +61,10 @@ jobs:
       - name: Snapshot store state at job start (for merge on save)
         run: python3 -m clipengine.store_sync snapshot
       - name: Poll Telegram and clip
+        env:
+          # Encrypted durable copies of sent clips, so the Thumbnail button works after a restart.
+          CLIP_ARCHIVE_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
+          CLIP_ARCHIVE_REPO: ${{ github.repository }}
         run: python -m clipengine.bot poll
       - name: Save encrypted store
         if: always()
