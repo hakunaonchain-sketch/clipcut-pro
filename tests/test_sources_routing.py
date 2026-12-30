@@ -363,6 +363,9 @@ class TestNoTradingEditRemnants(unittest.TestCase):
                     names = [node.module or ""]
                 for n in names:
                     if n.split(".")[0] in ("tradeedit", "cv2", "scipy", "pytesseract"):
+                        # the Thumbnail button uses OpenCV face detection (not the removed trading editor)
+                        if py.name == "thumbnail.py" and n.split(".")[0] == "cv2":
+                            continue
                         offenders.append(f"{py.name}: {n}")
         self.assertEqual(offenders, [])
 
@@ -376,6 +379,8 @@ class TestNoTradingEditRemnants(unittest.TestCase):
                 if needle in text:
                     # legacy-state cleanup in bot.py names the removed feature once, deliberately
                     if f.name == "bot.py" and needle in ("trading-edit",):
+                        continue
+                    if f.name in ("requirements.txt", "thumbnail.py") and needle == "opencv":
                         continue
                     bad.append(f"{f.relative_to(ROOT)}: {needle}")
         self.assertEqual(bad, [])

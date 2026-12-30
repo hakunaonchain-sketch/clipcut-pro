@@ -1,3 +1,4 @@
+import json
 import os, time, requests
 
 def _base(): return f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}"
@@ -42,10 +43,11 @@ def answer_callback_query(callback_query_id, text=None):
         params["text"] = text[:180]
     return api("answerCallbackQuery", **params)
 
-def send_video(chat_id, path, caption=None, width=None, height=None):
+def send_video(chat_id, path, caption=None, width=None, height=None, reply_markup=None):
+    extra = {"reply_markup": json.dumps(reply_markup)} if reply_markup is not None else {}
     with open(path, "rb") as f:
         return _post(f"{_base()}/sendVideo", data={"chat_id": chat_id, "caption": (caption or "")[:1000], "supports_streaming": "true",
-                     **({"width": width, "height": height} if width else {})}, files={"video": f}, timeout=600).json()
+                     **({"width": width, "height": height} if width else {}), **extra}, files={"video": f}, timeout=600).json()
 
 def send_document(chat_id, path, caption=None):
     with open(path, "rb") as f:

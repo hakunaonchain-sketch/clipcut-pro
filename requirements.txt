@@ -6,3 +6,5 @@ numpy
 cryptography
 faster-whisper
 pytest
+opencv-python-headless<5
+pillow

@@ -6,7 +6,7 @@ import re
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .caption_intelligence import (
     PACK_STYLE_LABELS,
@@ -146,6 +146,41 @@ def build_moment_keyboard(job_id: str, moment_idx: int, active_style: str = "pre
             ]
         ]
     }
+
+def build_clip_video_keyboard(job_id: str, moment_idx: int) -> dict:
+    """Buttons attached to the delivered clip video itself (not the X caption message)."""
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "🖼 Thumbnail", "callback_data": f"ce:thumb:{job_id}:{moment_idx}"},
+            ]
+        ]
+    }
+
+
+def _send_clip_video(tg_mod: Any, chat_id: int, path: str, caption: str, width: int, height: int, reply_markup: dict):
+    """Send the clip video with its Thumbnail button when the Telegram module supports reply_markup."""
+    try:
+        import inspect
+        params = inspect.signature(tg_mod.send_video).parameters
+        supports = "reply_markup" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        supports = True
+    if supports:
+        return tg_mod.send_video(chat_id, path, caption, width, height, reply_markup=reply_markup)
+    return tg_mod.send_video(chat_id, path, caption, width, height)
+
+
+def _video_file_ref(resp: Any) -> Tuple[Optional[str], Optional[int]]:
+    """Telegram file_id and size of a sent video, so the clip can be fetched again after a runner restart."""
+    if not isinstance(resp, dict):
+        return None, None
+    res = resp.get("result") or resp
+    if not isinstance(res, dict):
+        return None, None
+    media = res.get("video") or res.get("document") or {}
+    return media.get("file_id"), media.get("file_size")
+
 
 def format_moment_card(
     job_id: str,
@@ -586,12 +621,19 @@ class ClipEngineTelegramController:
                 kb = build_moment_keyboard(job.job_id, idx, active_style=active_style)
                 if art is not None:
                     vid_caption = format_video_delivery_caption(idx + 1, total_clips, m_obj)
-                    vid_resp = self.tg.send_video(chat_id, str(art.video_path), vid_caption, art.width, art.height)
+                    vid_resp = _send_clip_video(
+                        self.tg, chat_id, str(art.video_path), vid_caption, art.width, art.height,
+                        build_clip_video_keyboard(job.job_id, idx),
+                    )
                     vid_msg_id = None
                     if isinstance(vid_resp, dict):
                         vid_msg_id = (vid_resp.get("result") or {}).get("message_id") or vid_resp.get("message_id")
                     entry["video_message_id"] = vid_msg_id
                     entry["exported_video_path"] = str(art.video_path)
+                    file_id, file_size = _video_file_ref(vid_resp)
+                    if file_id:
+                        entry["video_file_id"] = file_id
+                        entry["video_file_size"] = file_size
                     clean_x_caption = extract_copyable_x_caption(entry)
                     _send_tg_message(
                         self.tg,
@@ -1008,6 +1050,10 @@ class ClipEngineTelegramController:
             )
             return True
 
+        if action == "thumb":
+            self._send_thumbnail(chat_id, job_id, idx)
+            return True
+
         if action == "premx":
             prem_dict = self._ensure_premium_x(job, entry, m_obj, clip_number=idx + 1)
             entry["active_style"] = "premium_x"
@@ -1171,6 +1217,82 @@ class ClipEngineTelegramController:
         entry.setdefault("captions", {})["premium_x"] = prem.to_caption_entry()
         self.queue.update_job(job.job_id, result=job.result)
         return prem_dict
+
+    THUMB_GONE_MSG = ("Sorry, I can't make a thumbnail for this clip anymore because the clip file is no longer "
+                      "available. Please send the podcast link again to get fresh clips, then tap Thumbnail.")
+
+    def _locate_clip_file(self, job: ClipJob, idx: int, entry: Dict[str, Any], out_dir: Path) -> Optional[Path]:
+        """Find the delivered clip: local export, Telegram copy of the sent video, or a re-render from the source."""
+        local = entry.get("exported_video_path")
+        if local and Path(local).exists() and Path(local).stat().st_size > 0:
+            return Path(local)
+        file_id = entry.get("video_file_id")
+        if file_id and hasattr(self.tg, "download_file"):
+            dest = out_dir / f"thumb_src_m{idx}.mp4"
+            try:
+                self.tg.download_file(file_id, str(dest))
+                if dest.exists() and dest.stat().st_size > 0:
+                    return dest
+            except Exception:
+                pass
+        src_path = (job.result.get("media") or {}).get("source_path")
+        if src_path and Path(src_path).exists():
+            try:
+                m_obj = _reconstruct_moment(entry["moment"])
+                words = _reconstruct_words(job.result.get("words") or [])
+                cues = [SubtitleCue(**c) for c in entry["custom_cues"]] if entry.get("custom_cues") else None
+                out_file = out_dir / f"export_sub_m{idx}.mp4"
+                art = render_final_export(src_path, m_obj, out_file, all_words=words,
+                                          burn_subtitles=bool(entry.get("subtitles_enabled", True)), custom_cues=cues)
+                return Path(art.video_path)
+            except Exception:
+                return None
+        return None
+
+    def _send_thumbnail(self, chat_id: int, job_id: str, idx: int) -> None:
+        from . import thumbnail as thumb_mod
+
+        job = self.queue.get_job(job_id)
+        if not job or int(job.chat_id) != int(chat_id) or idx < 0 or idx >= len(job.result.get("moments") or []):
+            self.tg.send_message(chat_id, f"Job {job_id} moment {idx} not found.")
+            return
+        entry = job.result["moments"][idx]
+        clip_no = idx + 1
+        out_dir = Path(job.workdir) / "thumbnails"
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            out_dir = Path(job.workdir)
+        clip = self._locate_clip_file(job, idx, entry, out_dir)
+        if clip is None:
+            self.tg.send_message(chat_id, self.THUMB_GONE_MSG)
+            return
+        self.tg.send_message(chat_id, f"\U0001f5bc Making the 16:9 thumbnail for Clip {clip_no}...")
+        try:
+            media = job.result.get("media") or {}
+            words = job.result.get("words") or []
+            transcript = clip_transcript_text(entry, words)
+            caption = extract_copyable_x_caption(entry)
+            m = entry.get("moment") or {}
+            res = thumb_mod.make_thumbnail(
+                clip, out_dir, transcript=transcript, caption=caption,
+                title=str(media.get("title") or ""), speaker=str(m.get("speaker") or ""),
+                stem=f"clip{clip_no}_m{idx}",
+            )
+            hook = res["hook"]
+            self.tg.send_photo(chat_id, res["thumbnail"], f"\U0001f5bc Clip {clip_no} thumbnail (1280x720): {hook}")
+            stamped = res["stamped"]
+            self.tg.send_video(
+                chat_id, res["clip"],
+                f"Clip {clip_no} with the thumbnail as its opening frame ({stamped['duration']:.0f}s)",
+                stamped["width"], stamped["height"],
+            )
+        except Exception as exc:
+            self.tg.send_message(
+                chat_id,
+                f"Sorry, the thumbnail for Clip {clip_no} couldn't be made this time. Please try the Thumbnail button again in a minute.",
+            )
+            print(f"thumbnail failed for job {job_id} clip {clip_no}: {type(exc).__name__}: {str(exc)[:300]}", flush=True)
 
     def _regenerate_hook(self, chat_id: int, job_id: str, idx: int) -> None:
         job = self.queue.get_job(job_id)
